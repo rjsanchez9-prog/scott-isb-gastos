@@ -107,9 +107,9 @@
     c.persons.forEach(function (x) { p.appendChild(opt(x.name, x.name, { reimb: x.reimbursable ? '1' : '0', sup: x.supplier ? '1' : '0', nopin: x.noPin ? '1' : '0' })); mp.appendChild(opt(x.name, x.name)); if (x.reimbursable && !x.supplier) fw.appendChild(opt(x.name, x.name)); });
     e.appendChild(opt('', 'Selecciona el evento…'));
     var groups = {};
-    c.events.forEach(function (x) { var q = x.quarter || 0; (groups[q] = groups[q] || []).push(x); });
-    Object.keys(groups).sort().forEach(function (q) {
-      var g = document.createElement('optgroup'); g.label = q === '0' ? 'Sin evento' : 'Trimestre ' + q;
+    c.events.forEach(function (x) { var q = x.project ? 'P' : (x.quarter || 0); (groups[q] = groups[q] || []).push(x); });
+    Object.keys(groups).sort(function (a, b) { return a === 'P' ? -1 : b === 'P' ? 1 : (a < b ? -1 : 1); }).forEach(function (q) {
+      var g = document.createElement('optgroup'); g.label = q === 'P' ? 'Proyecto de todo el año' : (q === '0' ? 'Sin evento' : 'Trimestre ' + q);
       groups[q].forEach(function (x) { g.appendChild(opt(x.id, x.label)); }); e.appendChild(g);
     });
     k.appendChild(opt('', 'Tipo de gasto…'));
@@ -690,7 +690,7 @@
         if (body.action === 'submit' && window.__mockDup && !body.force) return res({ ok: false, duplicate: true, message: 'Ya hay un gasto igual (demo).' });
         if (body.action === 'login') return res({ ok: true, config: { ai: !window.__mockNoAi,
           persons: ['Tarjeta empresa', 'Persona A', 'Persona B', 'Persona C'].map(function (n) { return { name: n, reimbursable: n !== 'Tarjeta empresa', noPin: n === 'Tarjeta empresa' }; }),
-          events: [{ id: 'e1', label: 'Evento de ejemplo 1', quarter: 1 }, { id: 'e2', label: 'Evento de ejemplo 2', quarter: 2 }, { id: 'general', label: 'Gastos generales (sin evento)', quarter: 0 }],
+          events: [{ id: 'e1', label: 'Evento de ejemplo 1', quarter: 1 }, { id: 'e2', label: 'Evento de ejemplo 2', quarter: 2 }, { id: 'proy', label: 'Proyecto de ejemplo (todo el año)', quarter: 0, project: true }, { id: 'general', label: 'Gastos generales (sin evento)', quarter: 0 }],
           concepts: ['Vuelos/Barco', 'Diésel', 'Peajes/Parking', 'Comida', 'Hotel/Apartamentos', 'Supermercado', 'Otros', 'Honorarios profesionales', 'Media/Filmaker', 'Social media'],
           irpfConcepts: ['Honorarios profesionales', 'Media/Filmaker', 'Social media'],
           ivaDefaults: { 'Diésel': '21', 'Peajes/Parking': '21', 'Hotel/Apartamentos': '10', 'Comida': '10', 'Coche de alquiler': '21' } } });
