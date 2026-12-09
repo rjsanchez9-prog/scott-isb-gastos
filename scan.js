@@ -133,28 +133,83 @@
     return [[mx, my], [w - mx, my], [w - mx, h - my], [mx, h - my]];
   }
 
-  /* img: { data: RGBA, width, height } (conviene reducida, ~400 px). Devuelve { found, quad } en coordenadas de img. */
-  function detect(img) {
-    var w = img.width, h = img.height, n = w * h, fail = { found: false, quad: defaultQuad(w, h) };
-    var g = boxBlur(toGray(img.data, n), w, h, 2), t = otsu(g), mask = new Uint8Array(n), i, x, y, p;
-    for (i = 0; i < n; i++) mask[i] = g[i] > t ? 1 : 0;
-    var cc = components(mask, w, h), best = null;
-    cc.comps.forEach(function (c) { if (c.size >= n * 0.06 && c.size <= n * 0.96 && (!best || c.size > best.size)) best = c; });
-    if (!best) return fail;
-    var pts = [], lab = cc.lab;
-    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
-      p = y * w + x;
-      if (lab[p] !== best.id) continue;
-      if (x === 0 || y === 0 || x === w - 1 || y === h - 1 || lab[p - 1] !== best.id || lab[p + 1] !== best.id || lab[p - w] !== best.id || lab[p + w] !== best.id) pts.push([x, y]);
+  /* Cierra los huecos que deja el texto oscuro dentro del papel y quita motas: mayoría en una ventana de 7x7. */
+  function smooth(mask, w, h) {
+    var n = w * h, t = new Uint8Array(n), i;
+    for (i = 0; i < n; i++) t[i] = mask[i] ? 255 : 0;
+    t = boxBlur(t, w, h, 3);
+    for (i = 0; i < n; i++) mask[i] = t[i] > 100 ? 1 : 0;
+    return mask;
+  }
+
+  /* Qué parte del borde del cuadrilátero es un borde de verdad (más claro dentro que fuera, a 3 px de distancia).
+     Lo que cae sobre el marco de la foto no cuenta en contra. Una zona de luz difusa tiene un borde flojo: se descarta. */
+  function edgeCoverage(g, w, h, q) {
+    var ok = 0, tot = 0, meas = 0, i, j, k, len, steps, e, nx, ny, px, py, ix, iy, ox, oy, off = 3;
+    for (i = 0; i < 4; i++) {
+      j = (i + 1) % 4; len = dist(q[i], q[j]); steps = Math.max(2, Math.round(len / 2));
+      e = [(q[j][0] - q[i][0]) / (len || 1), (q[j][1] - q[i][1]) / (len || 1)]; nx = e[1]; ny = -e[0]; // hacia fuera en sentido horario
+      for (k = 0; k < steps; k++) {
+        px = q[i][0] + (q[j][0] - q[i][0]) * (k + 0.5) / steps; py = q[i][1] + (q[j][1] - q[i][1]) * (k + 0.5) / steps;
+        ox = Math.round(px + nx * off); oy = Math.round(py + ny * off); ix = Math.round(px - nx * off); iy = Math.round(py - ny * off);
+        tot++;
+        if (ox < 0 || oy < 0 || ox >= w || oy >= h || ix < 0 || iy < 0 || ix >= w || iy >= h) continue; // sobre el marco de la foto: no se puede medir
+        meas++;
+        if (g[iy * w + ix] - g[oy * w + ox] >= 5) ok++;
+      }
     }
-    var hl = hull(pts);
-    if (hl.length < 4) return fail;
-    var q = enclose(reduceTo(hl, 4), hl), cx = 0, cy = 0;
-    q.forEach(function (v) { cx += v[0] / 4; cy += v[1] / 4; });
-    q = q.map(function (v) { return [clamp(cx + (v[0] - cx) * 1.012, 0, w), clamp(cy + (v[1] - cy) * 1.012, 0, h)]; });
-    q = order(q);
-    if (!isConvex(q) || polyArea(q) < n * 0.08 || polyArea(q) > n * 0.97) return fail;
-    return { found: true, quad: q };
+    return { cov: meas ? ok / meas : 0, measured: tot ? meas / tot : 0 };
+  }
+
+  /* Mejor documento candidato dentro de una máscara de zonas claras: { quad, score } o null. */
+  /* Un papel no es una tira: lado corto de al menos el 6 % de la foto y proporción de hasta 1:9. */
+  function papery(q, w, h) {
+    var a = (dist(q[0], q[1]) + dist(q[3], q[2])) / 2, b = (dist(q[0], q[3]) + dist(q[1], q[2])) / 2, lo = Math.min(a, b), hi = Math.max(a, b);
+    return lo >= 0.06 * Math.min(w, h) && hi <= 9 * lo;
+  }
+
+  var DBG = null;
+  function bestInMask(mask, g, w, h) {
+    var n = w * h, cc = components(mask, w, h), list = [], best = null, x, y, p, lab = cc.lab;
+    cc.comps.forEach(function (c) { if (c.size >= n * 0.025 && c.size <= n * 0.96) list.push(c); });
+    list.sort(function (a, b) { return b.size - a.size; });
+    list.slice(0, 3).forEach(function (c) {
+      var pts = [], hl, q, cx = 0, cy = 0, area, fill, cov, ec, score;
+      for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+        p = y * w + x;
+        if (lab[p] !== c.id) continue;
+        if (x === 0 || y === 0 || x === w - 1 || y === h - 1 || lab[p - 1] !== c.id || lab[p + 1] !== c.id || lab[p - w] !== c.id || lab[p + w] !== c.id) pts.push([x, y]);
+      }
+      hl = hull(pts);
+      if (hl.length < 4) return;
+      q = enclose(reduceTo(hl, 4), hl);
+      q.forEach(function (v) { cx += v[0] / 4; cy += v[1] / 4; });
+      q = order(q.map(function (v) { return [clamp(cx + (v[0] - cx) * 1.012, 0, w), clamp(cy + (v[1] - cy) * 1.012, 0, h)]; }));
+      area = polyArea(q);
+      if (DBG) DBG.push({ size: +(c.size / n).toFixed(3), area: +(area / n).toFixed(3), convex: isConvex(q), fill: +(c.size / area).toFixed(2), q: q.map(function (v) { return [Math.round(v[0]), Math.round(v[1])]; }) });
+      if (!isConvex(q) || area < n * 0.025 || area > n * 0.97 || !papery(q, w, h)) return;
+      fill = Math.min(1, c.size / area);
+      if (fill < 0.55) return;
+      ec = edgeCoverage(g, w, h, q); cov = ec.cov;
+      if (DBG) { DBG[DBG.length - 1].cov = +cov.toFixed(2); DBG[DBG.length - 1].meas = +ec.measured.toFixed(2); }
+      score = cov * fill * Math.pow(area / n, 0.3);
+      if (cov >= 0.6 && ec.measured >= 0.3 && (!best || score > best.score)) best = { quad: q, score: score };
+    });
+    return best;
+  }
+
+  /* img: { data: RGBA, width, height } (conviene reducida, ~400 px). Devuelve { found, quad } en coordenadas de img.
+     Prueba varias formas de separar el papel del fondo (umbral global, umbral local por si hay luz desigual) y se
+     queda con la que tiene el borde más nítido. Si ninguna convence, found = false (no afirma lo que no ve). */
+  function detect(img) {
+    var w = img.width, h = img.height, n = w * h, i, g = boxBlur(toGray(img.data, n), w, h, 2), t = otsu(g);
+    var bg = boxBlur(g, w, h, Math.max(8, Math.round(Math.max(w, h) * 0.15))), masks = [], m, res, best = null;
+    m = new Uint8Array(n); for (i = 0; i < n; i++) m[i] = g[i] > t ? 1 : 0; masks.push(m);
+    m = new Uint8Array(n); for (i = 0; i < n; i++) m[i] = g[i] > bg[i] * 1.06 + 2 ? 1 : 0; masks.push(m);
+    m = new Uint8Array(n); for (i = 0; i < n; i++) m[i] = g[i] > bg[i] * 1.12 + 4 ? 1 : 0; masks.push(m);
+    m = new Uint8Array(n); for (i = 0; i < n; i++) m[i] = g[i] > Math.min(250, t + 18) ? 1 : 0; masks.push(m);
+    masks.forEach(function (mk) { res = bestInMask(smooth(mk, w, h), g, w, h); if (res && (!best || res.score > best.score)) best = res; });
+    return best ? { found: true, quad: best.quad } : { found: false, quad: defaultQuad(w, h) };
   }
 
   /* Tamaño de la imagen recortada: el que tiene el documento en la foto, sin pasar de maxSide ni de maxPixels. */
@@ -194,7 +249,7 @@
     return out;
   }
 
-  var api = { detect: detect, warp: warp, outputSize: outputSize, defaultQuad: defaultQuad, isConvex: isConvex, polyArea: polyArea, mapper: mapper };
+  var api = { _debug: function (on) { DBG = on ? [] : null; return DBG; }, detect: detect, warp: warp, outputSize: outputSize, defaultQuad: defaultQuad, isConvex: isConvex, polyArea: polyArea, mapper: mapper };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.Scan = api;
 })(typeof window !== 'undefined' ? window : this);

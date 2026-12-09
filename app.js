@@ -322,8 +322,13 @@
         var view = $('cropView'), cv = $('cropCanvas'), ctx = cv.getContext('2d'), dpr = window.devicePixelRatio || 1;
         var q = det.quad.map(function (p) { return p.slice(); }), rot = 0, active = -1, off = [0, 0], scale = 1;
         $('cropCount').textContent = total > 1 ? 'Foto ' + idx + ' de ' + total : '';
-        $('cropHint').textContent = det.found ? 'Hemos detectado el documento. Comprueba que las 4 esquinas están en sus puntas y arrástralas si hace falta.'
-          : 'No hemos podido detectar los bordes. Arrastra las esquinas hasta las puntas del documento o usa la foto completa.';
+        var cut = det.found && [[0, 0, 1], [0, 1, 1], [1, 0, 1], [1, 1, 1]].some(function (s) { // dos esquinas pegadas al mismo borde de la foto: el papel puede estar cortado
+          var n = det.quad.filter(function (p) { var v = s[0] ? p[1] : p[0], m = s[0] ? src.height : src.width; return s[1] ? v >= m * 0.985 : v <= m * 0.015; }).length;
+          return n >= 2;
+        });
+        $('cropHint').textContent = !det.found ? 'No hemos podido detectar los bordes. Arrastra las esquinas hasta las puntas del documento o usa la foto completa.'
+          : cut ? 'El papel llega al borde de la foto: puede que falte una parte. Si es así, usa «Repetir foto» y haz la foto más lejos.'
+          : 'Hemos detectado el documento. Comprueba que las 4 esquinas están en sus puntas y arrástralas si hace falta.';
         function eff() { return [0, 1, 2, 3].map(function (i) { return q[(i + rot) % 4]; }); }
         function disp(p) { return [p[0] * scale, p[1] * scale]; }
         function layout() {
