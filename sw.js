@@ -1,6 +1,6 @@
 /* Service worker: deja la app disponible sin cobertura (carga la web desde el móvil y se actualiza en segundo plano). */
-var CACHE = 'gx-v13';
-var ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest',
+var CACHE = 'gx-v14';
+var ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'scan.js', 'config.js', 'manifest.webmanifest',
   'assets/logo-blanco.png', 'assets/icon-180.png', 'assets/icon-192.png', 'assets/icon-512.png'];
 
 self.addEventListener('install', function (e) {

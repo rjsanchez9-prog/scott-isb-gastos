@@ -149,7 +149,7 @@
             <option>Ticket / factura simplificada</option>
           </select>
           <p class="muted small">Una <b>factura completa</b> lleva los datos fiscales de quien la emite (razón social y NIF). Un <b>ticket</b> solo trae establecimiento e importe.</p>
-          <p class="muted small" style="margin-top:12px">Foto <b>nítida y completa</b>: que se lea proveedor, fecha, NIF e importe.</p>
+          <p class="muted small" style="margin-top:12px">Foto <b>nítida y completa</b>: que se lea proveedor, fecha, NIF e importe. Después podrás <b>encuadrar el documento</b>; la foto original también se guarda.</p>
           <div class="row">
             <button type="button" id="btnCamera" class="btn ghost">📷 Hacer foto</button>
             <button type="button" id="btnGallery" class="btn ghost">🖼️ Galería / archivo</button>
@@ -200,10 +200,28 @@
     </section>
   </main>
 
+  <div id="cropView" class="crop" hidden role="dialog" aria-modal="true" aria-label="Recortar la foto">
+    <div class="crop-top"><b>Encuadra el documento</b><span id="cropCount" class="muted"></span></div>
+    <p id="cropHint" class="crop-hint"></p>
+    <div id="cropStage" class="crop-stage"><canvas id="cropCanvas"></canvas></div>
+    <div class="crop-bar">
+      <div class="row">
+        <button type="button" id="cropRotate" class="btn ghost">↻ Girar</button>
+        <button type="button" id="cropAuto" class="btn ghost">✨ Autodetectar</button>
+      </div>
+      <button type="button" id="cropUse" class="btn primary big">Usar recorte</button>
+      <div class="row">
+        <button type="button" id="cropFull" class="btn">Foto completa</button>
+        <button type="button" id="cropCancel" class="btn">Repetir foto</button>
+      </div>
+    </div>
+  </div>
+
   <div id="busy" class="busy" hidden><div class="spin"></div><p id="busyText">Enviando…</p></div>
   <div id="toast" class="toast" hidden></div>
 
   <script src="config.js"></script>
+  <script src="scan.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -212,10 +212,143 @@
       });
     });
   }
+  /* ---------- recorte: detección automática + esquinas ajustables ---------- */
+  // La foto original se conserva siempre (imagen fiel para una posible revisión); lo que se ve y se contabiliza es el recorte.
+  var SRC_MAX = 4000, CROP_MAX_SIDE = 3000, CROP_MAX_PIXELS = 8e6, ORIG_MAX_BYTES = 5 * 1048576, ORIG_REDUCED_SIDE = 3500;
+  function sha256Hex(blob) {
+    if (!(window.crypto && crypto.subtle && blob.arrayBuffer)) return Promise.resolve('');
+    return blob.arrayBuffer().then(function (b) { return crypto.subtle.digest('SHA-256', b); }).then(function (d) {
+      return Array.prototype.map.call(new Uint8Array(d), function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+    }).catch(function () { return ''; });
+  }
+  function canvasToBlob(c, q) { return new Promise(function (res) { c.toBlob(res, 'image/jpeg', q); }); }
+  function fileInfo(blob, name) {
+    return Promise.all([blobToBase64(blob), sha256Hex(blob)]).then(function (r) { return { name: name, mime: blob.type, base64: r[0], sha256: r[1], size: blob.size }; });
+  }
+  // La original va tal cual salió de la cámara; solo si pesa demasiado (o no es JPEG/PNG) se recomprime sin recortar.
+  function originalBlob(file, src) {
+    if ((file.type === 'image/jpeg' || file.type === 'image/png') && file.size <= ORIG_MAX_BYTES) return Promise.resolve(file);
+    var k = Math.min(1, ORIG_REDUCED_SIDE / Math.max(src.width, src.height)), c = document.createElement('canvas');
+    c.width = Math.round(src.width * k); c.height = Math.round(src.height * k); c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+    return canvasToBlob(c, 0.88).then(function (b) { // el servidor admite 9 MB por archivo: si aún pesa demasiado, se reduce algo más
+      if (b.size <= 8 * 1048576) return b;
+      var k2 = 2500 / Math.max(c.width, c.height), c2 = document.createElement('canvas'); c2.width = Math.round(c.width * k2); c2.height = Math.round(c.height * k2);
+      c2.getContext('2d').drawImage(c, 0, 0, c2.width, c2.height); return canvasToBlob(c2, 0.8);
+    });
+  }
+  function autoQuad(src) {
+    var k = Math.min(1, 420 / Math.max(src.width, src.height)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(src.width * k)); c.height = Math.max(1, Math.round(src.height * k));
+    c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+    var r = Scan.detect(c.getContext('2d').getImageData(0, 0, c.width, c.height)), fx = src.width / c.width, fy = src.height / c.height;
+    return { found: r.found, quad: r.quad.map(function (p) { return [p[0] * fx, p[1] * fy]; }) };
+  }
+  function cropDialog(file, idx, total) {
+    return loadImage(file).then(function (o) {
+      var k = Math.min(1, SRC_MAX / Math.max(o.img.naturalWidth, o.img.naturalHeight)), src = document.createElement('canvas');
+      src.width = Math.round(o.img.naturalWidth * k); src.height = Math.round(o.img.naturalHeight * k);
+      src.getContext('2d').drawImage(o.img, 0, 0, src.width, src.height); URL.revokeObjectURL(o.url);
+      var det = autoQuad(src);
+      return new Promise(function (resolve) {
+        var view = $('cropView'), cv = $('cropCanvas'), ctx = cv.getContext('2d'), dpr = window.devicePixelRatio || 1;
+        var q = det.quad.map(function (p) { return p.slice(); }), rot = 0, active = -1, off = [0, 0], scale = 1;
+        $('cropCount').textContent = total > 1 ? 'Foto ' + idx + ' de ' + total : '';
+        $('cropHint').textContent = det.found ? 'Hemos detectado el documento. Comprueba que las 4 esquinas están en sus puntas y arrástralas si hace falta.'
+          : 'No hemos podido detectar los bordes. Arrastra las esquinas hasta las puntas del documento o usa la foto completa.';
+        function eff() { return [0, 1, 2, 3].map(function (i) { return q[(i + rot) % 4]; }); }
+        function disp(p) { return [p[0] * scale, p[1] * scale]; }
+        function layout() {
+          var st = $('cropStage'), W = Math.max(100, st.clientWidth - 16), H = Math.max(100, st.clientHeight - 16);
+          scale = Math.min(W / src.width, H / src.height);
+          var cw = Math.round(src.width * scale), ch = Math.round(src.height * scale);
+          cv.style.width = cw + 'px'; cv.style.height = ch + 'px'; cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
+          draw();
+        }
+        function draw() {
+          var cw = cv.width / dpr, ch = cv.height / dpr, d = q.map(disp), e = eff().map(disp), i;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, cw, ch); ctx.drawImage(src, 0, 0, cw, ch);
+          ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.beginPath(); ctx.rect(0, 0, cw, ch); ctx.moveTo(d[0][0], d[0][1]);
+          for (i = 1; i < 4; i++) ctx.lineTo(d[i][0], d[i][1]);
+          ctx.closePath(); ctx.fill('evenodd');
+          ctx.lineWidth = 2; ctx.strokeStyle = '#3ddc84'; ctx.beginPath(); ctx.moveTo(d[0][0], d[0][1]);
+          for (i = 1; i < 4; i++) ctx.lineTo(d[i][0], d[i][1]);
+          ctx.closePath(); ctx.stroke();
+          ctx.lineWidth = 4; ctx.strokeStyle = '#ffd66e'; ctx.beginPath(); ctx.moveTo(e[0][0], e[0][1]); ctx.lineTo(e[1][0], e[1][1]); ctx.stroke(); // lado de «arriba» del resultado
+          for (i = 0; i < 4; i++) { ctx.beginPath(); ctx.arc(d[i][0], d[i][1], i === active ? 15 : 12, 0, 6.2832); ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#3ddc84'; ctx.stroke(); }
+          if (active >= 0) { // lupa: el dedo tapa la esquina, así se ve con precisión
+            var R = 48, h = d[active], lx = h[0] < cw / 2 ? cw - R - 8 : R + 8, ly = R + 8, z = 3, sx = q[active][0] - R / (z * scale), sy = q[active][1] - R / (z * scale), sw = 2 * R / (z * scale);
+            ctx.save(); ctx.beginPath(); ctx.arc(lx, ly, R, 0, 6.2832); ctx.clip(); ctx.fillStyle = '#000'; ctx.fillRect(lx - R, ly - R, 2 * R, 2 * R);
+            ctx.drawImage(src, sx, sy, sw, sw, lx - R, ly - R, 2 * R, 2 * R); ctx.restore();
+            ctx.lineWidth = 3; ctx.strokeStyle = '#3ddc84'; ctx.beginPath(); ctx.arc(lx, ly, R, 0, 6.2832); ctx.stroke();
+            ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(lx - 10, ly); ctx.lineTo(lx + 10, ly); ctx.moveTo(lx, ly - 10); ctx.lineTo(lx, ly + 10); ctx.stroke();
+          }
+        }
+        function pos(e) { var r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+        cv.onpointerdown = function (e) {
+          var p = pos(e), best = -1, bd = 52, i, h, dd;
+          for (i = 0; i < 4; i++) { h = disp(q[i]); dd = Math.hypot(h[0] - p[0], h[1] - p[1]); if (dd < bd) { bd = dd; best = i; } }
+          if (best < 0) return;
+          active = best; h = disp(q[best]); off = [h[0] - p[0], h[1] - p[1]];
+          try { cv.setPointerCapture(e.pointerId); } catch (x) {}
+          e.preventDefault(); draw();
+        };
+        cv.onpointermove = function (e) {
+          if (active < 0) return;
+          var p = pos(e); q[active] = [Math.min(src.width, Math.max(0, (p[0] + off[0]) / scale)), Math.min(src.height, Math.max(0, (p[1] + off[1]) / scale))];
+          e.preventDefault(); draw();
+        };
+        cv.onpointerup = cv.onpointercancel = function () { active = -1; draw(); };
+        function finish(r) { view.hidden = true; document.body.classList.remove('noscroll'); window.removeEventListener('resize', layout); resolve(r); }
+        $('cropRotate').onclick = function () { rot = (rot + 1) % 4; draw(); };
+        $('cropAuto').onclick = function () { q = det.quad.map(function (p) { return p.slice(); }); rot = 0; draw(); };
+        $('cropUse').onclick = function () {
+          var e = eff();
+          if (!Scan.isConvex(e) || Scan.polyArea(e) < src.width * src.height * 0.02) { toast('Las esquinas se cruzan o el recorte es muy pequeño: colócalas en las 4 puntas del documento'); return; }
+          finish({ mode: 'crop', quad: e, src: src });
+        };
+        $('cropFull').onclick = function () { finish({ mode: 'full', src: src }); };
+        $('cropCancel').onclick = function () { finish({ mode: 'cancel' }); };
+        view.hidden = false; document.body.classList.add('noscroll'); window.addEventListener('resize', layout); layout();
+      });
+    });
+  }
+  // Devuelve el documento a adjuntar: { …, role, sha256, orig? }. null si el usuario prefiere repetir la foto.
+  function processPhoto(file, idx, total) {
+    if (!window.Scan) return processImage(file);
+    busy(false);
+    return cropDialog(file, idx, total).then(function (r) {
+      if (r.mode === 'cancel') return null;
+      busy(true, 'Preparando imagen…');
+      return originalBlob(file, r.src).then(function (ob) {
+        return fileInfo(ob, file.name || 'foto.jpg').then(function (orig) {
+          if (r.mode === 'full') return { kind: 'img', name: orig.name, mime: orig.mime, base64: orig.base64, sha256: orig.sha256, role: 'original', preview: URL.createObjectURL(ob), size: orig.size, sharp: sharpness(r.src) };
+          var sz = Scan.outputSize(r.quad, CROP_MAX_SIDE, CROP_MAX_PIXELS), sd = r.src.getContext('2d').getImageData(0, 0, r.src.width, r.src.height);
+          var c = document.createElement('canvas'); c.width = sz.w; c.height = sz.h;
+          c.getContext('2d').putImageData(new ImageData(Scan.warp(sd.data, r.src.width, r.src.height, r.quad, sz.w, sz.h), sz.w, sz.h), 0, 0);
+          var sharp = sharpness(c);
+          return canvasToBlob(c, 0.86).then(function (cb) {
+            return fileInfo(cb, file.name || 'foto.jpg').then(function (crop) {
+              return { kind: 'img', name: crop.name, mime: 'image/jpeg', base64: crop.base64, sha256: crop.sha256, role: 'recorte', preview: URL.createObjectURL(cb), size: crop.size, sharp: sharp, orig: orig };
+            });
+          });
+        });
+      });
+    });
+  }
+  // Lo que se envía al servidor: por cada documento, el recorte y, aparte, la foto original con su huella SHA-256.
+  function filesPayload() {
+    var out = [];
+    state.files.forEach(function (f, i) {
+      out.push({ name: f.name, mime: f.mime, base64: f.base64, doc: i + 1, role: f.role || '', sha256: f.sha256 || '' });
+      if (f.orig) out.push({ name: f.orig.name, mime: f.orig.mime, base64: f.orig.base64, doc: i + 1, role: 'original', sha256: f.orig.sha256 || '' });
+    });
+    return out;
+  }
   function addFiles(list) {
     var arr = Array.prototype.slice.call(list || []);
     if (!arr.length) return;
     if (state.files.length + arr.length > MAX_FILES) { toast('Máximo ' + MAX_FILES + ' archivos por gasto'); arr = arr.slice(0, MAX_FILES - state.files.length); }
+    var nImg = arr.filter(function (f) { return f.type !== 'application/pdf'; }).length, k = 0;
     busy(true, 'Preparando imagen…');
     arr.reduce(function (p, f) {
       return p.then(function () {
@@ -223,7 +356,11 @@
           if (f.size > MAX_PDF_MB * 1048576) { toast('El PDF pesa más de ' + MAX_PDF_MB + ' MB'); return; }
           return blobToBase64(f).then(function (b64) { state.files.push({ kind: 'pdf', name: f.name, mime: 'application/pdf', base64: b64, size: f.size }); });
         }
-        return processImage(f).then(function (x) { state.files.push(x); }).catch(function () { toast('No se pudo leer "' + f.name + '"'); });
+        k++;
+        return processPhoto(f, k, nImg).then(function (x) { if (x) state.files.push(x); }).catch(function () {
+          busy(true, 'Preparando imagen…'); // el recorte falló (p. ej. poca memoria): se usa la foto completa de siempre
+          return processImage(f).then(function (x) { state.files.push(x); toast('No se pudo recortar: se ha usado la foto completa'); }).catch(function () { toast('No se pudo leer "' + f.name + '"'); });
+        });
       });
     }, Promise.resolve()).then(function () { busy(false); renderThumbs(); });
   }
@@ -235,7 +372,7 @@
       var meta = document.createElement('div'); meta.className = 'meta';
       var isBlur = f.kind === 'img' && f.sharp < BLUR_THRESHOLD; if (isBlur) blurry = true;
       var b = document.createElement('b'); b.textContent = f.name; var sp = document.createElement('span');
-      sp.textContent = (f.size / 1024 < 1024 ? Math.round(f.size / 1024) + ' KB' : (f.size / 1048576).toFixed(1) + ' MB') + (isBlur ? ' · ' : '');
+      sp.textContent = (f.size / 1024 < 1024 ? Math.round(f.size / 1024) + ' KB' : (f.size / 1048576).toFixed(1) + ' MB') + (f.orig ? ' · recortada (se guarda también la original)' : '') + (isBlur ? ' · ' : '');
       meta.appendChild(b); meta.appendChild(sp);
       if (isBlur) { var s = document.createElement('span'); s.className = 'blur'; s.textContent = 'parece borrosa'; meta.appendChild(s); }
       var rm = document.createElement('button'); rm.type = 'button'; rm.setAttribute('aria-label', 'Quitar'); rm.textContent = '✕';
@@ -318,7 +455,7 @@
       action: 'submit', clientId: state.clientId,
       data: { person: $('person').value, eventId: $('event').value, date: $('date').value, amount: Math.round(a * 100) / 100, concept: $('concept').value,
         forWhom: $('forWhomBox').hidden ? '' : $('forWhom').value, supplier: $('supplier').value.trim(), docNumber: $('docNumber').value.trim(), nif: $('docType').value === 'Factura completa' ? nifCheck($('nif').value).nif || '' : '', docType: $('docType').value, ivaRate: $('ivaRate').value, ivaBreakdown: $('ivaRate').value === 'multi' ? breakdown() : undefined, irpfRate: isHon() ? irpfValue() : '', inClub: $('inClub').value, notes: $('notes').value.trim() },
-      files: state.files.map(function (f) { return { name: f.name, mime: f.mime, base64: f.base64 }; })
+      files: filesPayload()
     };
     var info = { who: payload.data.person, label: eventLabel(), amount: fmt(a), reimb: $('person').options[$('person').selectedIndex].dataset.reimb !== '0', sup: $('person').options[$('person').selectedIndex].dataset.sup === '1' };
     if (state.offline || !navigator.onLine) return saveLocal(payload, info);
