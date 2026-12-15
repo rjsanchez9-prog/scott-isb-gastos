@@ -255,3 +255,30 @@ form.review .sdone{display:inline-flex;align-items:center}
 @media (max-width:420px){.dtiles.payer{grid-template-columns:1fr}.dtiles.payer .dtile{min-height:56px;flex-direction:row;justify-content:flex-start;text-align:left;gap:10px;padding:10px 14px}.dtiles.payer .dtile span{align-items:flex-start;text-align:left}}
 .mine-club{margin-top:18px}
 .mine-club h3{font-size:16px;margin:0 0 6px}
+
+/* v46: Mis documentos */
+.tab{position:relative}.tbadge{display:inline-block;min-width:18px;height:18px;line-height:18px;border-radius:9px;background:var(--danger);color:#1b1b1b;font-size:11px;font-style:normal;font-weight:800;margin-left:6px;padding:0 5px;vertical-align:2px}
+.dhead{display:flex;justify-content:space-between;align-items:baseline;gap:10px}.dhead span{color:var(--muted);font-size:14px}
+.dbar{height:8px;border-radius:4px;background:rgba(255,255,255,.08);margin:10px 0 8px;overflow:hidden}.dbar i{display:block;height:100%;background:var(--ok);border-radius:4px}
+.dsec{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:18px 4px 8px}
+.dlist{padding:4px 0}
+.drow{display:flex;align-items:center;gap:10px;width:100%;min-height:60px;padding:10px 14px;background:transparent;border:0;border-top:1px solid var(--line);color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.drow:first-child{border-top:0}.drow:disabled{opacity:.55;cursor:default}
+.dtxt{flex:1;min-width:0}.dtit{display:block;font-weight:400;font-size:15px;line-height:1.3}.dtxt small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
+.drow.sign .dtit{font-weight:800}
+.dkind{flex:none;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;border-radius:6px;padding:3px 6px;min-width:52px;text-align:center;border:1px solid var(--line);color:var(--muted)}
+.drow.sign .dkind,.dkind.sign{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:800}
+.dkind.solo{display:inline-block;margin-bottom:6px}
+b.kup{font-weight:400;border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:12px}b.ksign{font-weight:800;background:var(--brand);color:#fff;border-radius:5px;padding:0 5px;font-size:12px}
+.pill.d-ok{color:var(--ok);border-color:var(--ok)}.pill.d-soon{color:var(--warn);border-color:var(--warn)}.pill.d-bad{color:var(--danger);border-color:var(--danger)}.pill.d-off{opacity:.7}
+.drow .pill{flex:none;white-space:nowrap}
+.dback{background:none;border:0;color:var(--brand-light);font:inherit;font-weight:700;padding:6px 2px 12px;cursor:pointer}
+.dh{font-size:20px;margin:2px 0 6px}
+.dpick{display:flex;align-items:center;justify-content:center;min-height:64px;border:1.5px dashed var(--brand);border-radius:14px;margin-bottom:12px;cursor:pointer;color:var(--brand-light);font-weight:700;text-align:center;padding:8px}
+.dpick.done{border-style:solid}.dpick img{height:56px;border-radius:6px;margin-right:10px;vertical-align:middle}
+.dtext{background:#fff;color:#1f2a2c;border-radius:12px;padding:14px 16px;margin:12px 0;max-height:55vh;overflow:auto;font-size:14.5px;line-height:1.5}
+.dtext h2{font-size:15.5px;margin:14px 0 6px;color:#2F5258}.dtext p{margin:0 0 9px}.dtext ul{padding-left:20px;margin:0 0 9px}.dtext table{border-collapse:collapse;width:100%;font-size:13px;margin:6px 0 10px}.dtext td,.dtext th{border:1px solid #bbb;padding:4px 6px;text-align:left}
+.dq{margin-top:14px}.dradio{display:flex;flex-direction:column;gap:8px}.dradio label{display:flex;gap:10px;align-items:center;font-size:15px}
+.daccept{font-weight:700;margin:16px 0 10px}
+.sigpad{display:block;width:100%;height:180px;background:#fff;border-radius:12px;touch-action:none}
+.linkbtn{background:none;border:0;color:var(--brand-light);font:inherit;font-size:14px;padding:8px 0;cursor:pointer}

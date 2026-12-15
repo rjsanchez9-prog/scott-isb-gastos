@@ -23,10 +23,11 @@
     f.className = ''; f.style.width = pc + '%'; t.textContent = 'Subiendo ' + fmtBytes(total) + ' · ' + pc + ' %';
   }
   function show(view) {
-    ['loginView', 'formView', 'doneView', 'mineView'].forEach(function (v) { $(v).hidden = v !== view; });
+    ['loginView', 'formView', 'doneView', 'mineView', 'docsView'].forEach(function (v) { $(v).hidden = v !== view; });
     $('logout').hidden = view === 'loginView'; $('tabs').hidden = view === 'loginView';
     if (view === 'loginView') { $('queueChip').hidden = true; $('queueBanner').hidden = true; state.qOpen = false; }
-    $('tabUpload').classList.toggle('active', view !== 'mineView'); $('tabMine').classList.toggle('active', view === 'mineView');
+    $('tabUpload').classList.toggle('active', view !== 'mineView' && view !== 'docsView'); $('tabMine').classList.toggle('active', view === 'mineView'); $('tabDocs').classList.toggle('active', view === 'docsView');
+    var rider = !!(state.team && state.team.role === 'corredor'); $('tabDocs').hidden = !state.team; $('tabUpload').hidden = rider; $('tabMine').hidden = rider;
     window.scrollTo(0, 0);
   }
   function todayISO() { return new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
@@ -214,7 +215,8 @@
   function startSession(pw, cfg, offline) {
     state.password = pw; state.config = cfg; state.offline = !!offline; state.pinWarned = false; state.pwWarned = false; loadPins();
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {} // evita que el móvil borre la cola de pendientes
-    initForm(); show('formView'); renderQueue(); flushQueue();
+    if (state.team && state.team.role === 'corredor') { show('docsView'); openDocs(); return; } // los corredores solo tienen «Mis documentos»
+    initForm(); show('formView'); renderQueue(); flushQueue(); if (state.team) docsBadge();
   }
   function doLogin(pw, remember, silent) {
     busy(true, 'Comprobando…');
@@ -241,7 +243,7 @@
   function readTs() { var o = null; try { o = JSON.parse(lsGet('gx.ts') || ssGet('gx.ts') || 'null'); } catch (e) {} return (o && o.t && o.exp > Date.now()) ? o : null; }
   function payerOf(person) { if (!state.team) return ''; if (person === state.team.name) return 'yo'; var c = (state.config && state.config.persons) || []; var p = c.filter(function (x) { return x.name === person; })[0]; return p && p.supplier ? 'proveedor' : 'tarjeta'; }
   function startTeam(res, remember) {
-    var exp = Date.now() + (remember ? 30 : 0.5) * 86400000, o = { t: res.session || state.team.t, name: res.me.name, salary: !!res.me.salary, exp: (state.team && !res.session) ? state.team.exp : exp };
+    var exp = Date.now() + (remember ? 30 : 0.5) * 86400000, o = { t: res.session || state.team.t, name: res.me.name, role: res.me.role || 'staff', salary: !!res.me.salary, exp: (state.team && !res.session) ? state.team.exp : exp };
     state.team = o; try { (remember || lsGet('gx.ts') ? localStorage : sessionStorage).setItem('gx.ts', JSON.stringify(o)); } catch (e) {}
     if (res.config) lsSet('gx.cfg', JSON.stringify(res.config));
     startSession('', res.config || JSON.parse(lsGet('gx.cfg') || 'null'), !res.config);
@@ -1251,6 +1253,153 @@
       + res.club.map(function (i) { return '<li><span class="t">' + esc(i.event) + '</span><span class="a">' + fmt(i.amount) + ' €</span><span class="s">' + esc(dmy(i.date)) + ' · ' + esc(i.concept) + (i.supplier ? ' · ' + esc(i.supplier) : '') + ' · ' + esc(i.payer) + ' · ' + esc(i.status) + (i.review === 'Incidencia' ? ' · Incidencia: ' + esc(i.reviewNote || '') : '') + '</span></li>'; }).join('') + '</ul></div>';
   }
 
+
+  /* ---------- v46: MIS DOCUMENTOS (subir documentación y firmar documentos del club) ---------- */
+  var DOC_ST = { ok: ['ok', 'Al día'], pronto: ['soon', 'Caduca pronto'], caducado: ['bad', 'Caducado'], falta: ['bad', 'Pendiente'], antigua: ['bad', 'Hay versión nueva'], club: ['soon', 'Falta la firma del club'], borrador: ['off', 'Aún no disponible'] };
+  function dmy(iso) { return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : ''; }
+  function docsBadge(st) {
+    var put = function (r) { var n = r && r.ok ? r.total - r.done : 0; $('docsBadge').textContent = n; $('docsBadge').hidden = !n; };
+    if (st) return put(st);
+    api({ action: 'docsMine' }).then(put).catch(function () {});
+  }
+  function openDocs() {
+    var b = $('docsBody'); b.innerHTML = '<div class="card empty">Cargando tu documentación…</div>';
+    api({ action: 'docsMine' }).then(function (r) { if (!r || !r.ok) { b.innerHTML = '<div class="card empty">' + esc((r && r.error) || 'No se pudo cargar') + '</div>'; return; } state.docs = r; renderDocs(); })
+      .catch(function () { b.innerHTML = '<div class="card empty">No se pudo conectar. Revisa la cobertura y vuelve a entrar en la pestaña.</div>'; });
+  }
+  function docRow(i) {
+    var st = DOC_ST[i.state] || DOC_ST.falta, sign = i.kind === 'sign', info = [];
+    if (sign && i.date) info.push('Firmado el ' + dmy(i.date));
+    if (!sign && i.date) info.push('Subido el ' + dmy(i.date));
+    if (!sign && i.expires) info.push((i.state === 'caducado' ? 'Caducó el ' : 'Caduca el ') + dmy(i.expires));
+    if (!i.required && i.state === 'falta') info.push(sign ? '' : 'Opcional');
+    return '<button type="button" class="drow ' + (sign ? 'sign' : 'up') + '" data-k="' + i.kind + '" data-id="' + esc(i.id) + '" data-rec="' + esc(i.recId || '') + '"' + (i.state === 'borrador' ? ' disabled' : '') + '>'
+      + '<span class="dkind">' + (sign ? 'Firmar' : 'Subir') + '</span><span class="dtxt"><span class="dtit">' + esc(i.title) + '</span>' + (info.filter(String).length ? '<small>' + esc(info.filter(String).join(' · ')) + '</small>' : '') + '</span>'
+      + '<span class="pill d-' + st[0] + '">' + st[1] + '</span></button>';
+  }
+  function renderDocs() {
+    var r = state.docs, b = $('docsBody'), it = r.items, todo = it.filter(function (i) { return i.required && /falta|antigua|caducado/.test(i.state); });
+    var soon = it.filter(function (i) { return i.state === 'pronto'; }), pc = r.total ? Math.round(r.done / r.total * 100) : 100, h = '';
+    h += '<div class="card"><div class="dhead"><b>' + (todo.length ? 'Te falta' + (todo.length === 1 ? '' : 'n') + ' ' + todo.length + ' documento' + (todo.length === 1 ? '' : 's') : '¡Tienes todo al día!') + '</b><span>' + r.done + ' de ' + r.total + '</span></div>'
+      + '<div class="dbar"><i style="width:' + pc + '%"></i></div><p class="muted small">Los documentos <b class="kup">Subir</b> son fotos o PDF de tu documentación. Los <b class="ksign">Firmar</b> los lees y firmas aquí con el dedo. Todo se guarda en una carpeta privada del club.</p></div>';
+    function block(t, list) { if (list.length) h += '<h3 class="dsec">' + t + '</h3><div class="card dlist">' + list.map(docRow).join('') + '</div>'; }
+    block('Pendiente', todo);
+    block('Caduca pronto', soon);
+    block('Al día', it.filter(function (i) { return /ok|club/.test(i.state); }));
+    block('Opcional (si te corresponde)', it.filter(function (i) { return !i.required && i.state === 'falta'; }));
+    block('Próximamente', it.filter(function (i) { return i.state === 'borrador'; }));
+    b.innerHTML = h; docsBadge(r);
+    Array.prototype.forEach.call(b.querySelectorAll('.drow'), function (el) {
+      el.addEventListener('click', function () { var i = it.filter(function (x) { return x.id === el.dataset.id && (x.recId || '') === el.dataset.rec; })[0]; if (!i) return; if (i.kind === 'up') docUploadView(i); else docSignView(i); });
+    });
+  }
+  function docBack(msg) { renderDocs(); window.scrollTo(0, 0); if (msg) toast(msg); }
+  function docFileToPart(file) { // fotos reducidas a 2000 px (JPEG); los PDF tal cual (máx. 8 MB)
+    if (/pdf$/i.test(file.type) || /\.pdf$/i.test(file.name)) {
+      if (file.size > 7.5 * 1048576) return Promise.reject(new Error('El PDF ocupa más de 7,5 MB'));
+      return blobToBase64(file).then(function (b) { return { mime: 'application/pdf', name: file.name, base64: b }; });
+    }
+    return loadImage(file).then(function (o) {
+      var k = Math.min(1, 2000 / Math.max(o.img.naturalWidth, o.img.naturalHeight)), c = document.createElement('canvas');
+      c.width = Math.round(o.img.naturalWidth * k); c.height = Math.round(o.img.naturalHeight * k); c.getContext('2d').drawImage(o.img, 0, 0, c.width, c.height);
+      try { URL.revokeObjectURL(o.url); } catch (e) {}
+      return canvasToBlob(c, 0.85).then(function (bl) { return blobToBase64(bl).then(function (b64) { return { mime: 'image/jpeg', name: 'foto.jpg', base64: b64, preview: c.toDataURL('image/jpeg', 0.5) }; }); });
+    });
+  }
+  function docUploadView(i) {
+    var b = $('docsBody'), parts = [], prep = [];
+    b.innerHTML = '<button type="button" class="dback" id="dBack">‹ Mis documentos</button><div class="card"><span class="dkind solo">Subir</span><h2 class="dh">' + esc(i.title) + '</h2><p class="muted small">' + esc(i.hint || '') + '</p>'
+      + (i.date ? '<p class="small">Ya lo subiste el ' + dmy(i.date) + (i.expires ? ' (caduca el ' + dmy(i.expires) + ')' : '') + '. Si subes otro, el anterior se guarda como sustituido.</p>' : '')
+      + i.sides.map(function (sd, n) { return '<label class="sub">' + esc(sd) + '</label><label class="dpick" id="dPick' + n + '"><input type="file" accept="image/*,application/pdf" hidden data-n="' + n + '"><span>Hacer foto o elegir archivo</span></label>'; }).join('')
+      + (i.needsDate ? '<label class="sub" for="dExp">Fecha de caducidad (la que pone el documento)</label><input type="date" id="dExp">' : '')
+      + '<p id="dErr" class="error" hidden></p><button type="button" class="btn primary big" id="dSave" style="margin-top:16px">Guardar documento</button></div>';
+    $('dBack').onclick = function () { docBack(); };
+    Array.prototype.forEach.call(b.querySelectorAll('input[type=file]'), function (inp) {
+      inp.addEventListener('change', function () {
+        var f = inp.files && inp.files[0], n = Number(inp.dataset.n), lab = $('dPick' + n); if (!f) return;
+        lab.querySelector('span').textContent = 'Preparando…';
+        prep[n] = docFileToPart(f).then(function (pt) { parts[n] = pt; lab.classList.add('done'); lab.querySelector('span').innerHTML = pt.preview ? '<img src="' + pt.preview + '" alt=""> Cambiar' : '📄 ' + esc(f.name) + ' · Cambiar'; })
+          .catch(function (e) { parts[n] = null; lab.querySelector('span').textContent = (e && e.message) || 'No se pudo leer el archivo'; });
+      });
+    });
+    $('dSave').onclick = function () {
+      var err = function (m) { $('dErr').textContent = m; $('dErr').hidden = !m; };
+      if (prep.some(Boolean)) { busy(true, 'Preparando las fotos…'); var w = prep.slice(); prep = []; return Promise.all(w.map(function (x) { return x && x.catch(function () {}); })).then(function () { busy(false); $('dSave').onclick(); }); }
+      for (var n = 0; n < i.sides.length; n++) if (!parts[n]) return err('Falta: ' + i.sides[n]);
+      var exp = i.needsDate ? $('dExp').value : ''; if (i.needsDate && !exp) return err('Indica la fecha de caducidad');
+      err(''); busy(true, 'Guardando el documento…');
+      api({ action: 'docUpload', docId: i.id, expires: exp, files: parts.map(function (p) { return { mime: p.mime, name: p.name, base64: p.base64 }; }) }).then(function (r) {
+        busy(false); if (!r || !r.ok) return err((r && r.error) || 'No se pudo guardar');
+        state.docs = r; docBack('Guardado: ' + i.title);
+      }).catch(function (e) { busy(false); err(e && e.server ? e.message : 'No se pudo conectar. Inténtalo con mejor cobertura.'); });
+    };
+  }
+  function sigPad(cv) { // firma con el dedo o el ratón
+    var ctx = cv.getContext('2d'), drawing = false, used = false, last = null, r = window.devicePixelRatio || 1;
+    function size() { var w = cv.clientWidth; cv.width = w * r; cv.height = 180 * r; ctx.scale(r, r); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#10243a'; }
+    size();
+    function pt(e) { var b = cv.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; }
+    cv.addEventListener('pointerdown', function (e) { drawing = true; last = pt(e); try { cv.setPointerCapture(e.pointerId); } catch (x) {} e.preventDefault(); });
+    cv.addEventListener('pointermove', function (e) { if (!drawing) return; var p = pt(e); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p; used = true; e.preventDefault(); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) { cv.addEventListener(ev, function () { drawing = false; }); });
+    return { clear: function () { ctx.clearRect(0, 0, cv.width, cv.height); used = false; }, used: function () { return used; }, png: function () { return cv.toDataURL('image/png'); } };
+  }
+  function openPdfB64(r) {
+    var bin = atob(r.base64), a = new Uint8Array(bin.length); for (var k = 0; k < bin.length; k++) a[k] = bin.charCodeAt(k);
+    var url = URL.createObjectURL(new Blob([a], { type: r.mime })), w = window.open(url, '_blank'); if (!w) location.href = url;
+  }
+  function docSignView(i) {
+    var b = $('docsBody');
+    if (i.state === 'ok' || i.state === 'club') { // ya firmado: solo información (la copia en PDF le llegó por correo)
+      b.innerHTML = '<button type="button" class="dback" id="dBack">‹ Mis documentos</button><div class="card"><span class="dkind solo sign">Firmar</span><h2 class="dh">' + esc(i.title) + '</h2><p>Lo firmaste el ' + dmy(i.date) + '. Te llegó una copia en PDF a tu correo.' + (i.state === 'club' ? ' Falta la firma del club: cuando firme, te llegará la versión definitiva.' : '') + '</p></div>';
+      $('dBack').onclick = function () { docBack(); }; return;
+    }
+    busy(true, 'Abriendo el documento…');
+    api({ action: 'docSignStart', docId: i.id, recId: i.recId }).then(function (d) {
+      busy(false); if (!d || !d.ok) { toast((d && d.error) || 'No se pudo abrir'); return; }
+      var f = d.fields || [];
+      b.innerHTML = '<button type="button" class="dback" id="dBack">‹ Mis documentos</button><div class="card"><span class="dkind solo sign">Firmar</span><h2 class="dh">' + esc(d.title) + '</h2><p class="muted small">' + esc(d.intro || '') + '</p>'
+        + (d.contract ? '<button type="button" class="btn" id="dPdf">Ver el contrato (PDF)</button>' : '')
+        + '<div class="dtext">' + d.html + '</div>'
+        + f.map(function (x) {
+          if (x.type === 'check') return '<label class="check dchk"><input type="checkbox" data-f="' + esc(x.id) + '"> ' + esc(x.label) + '</label>';
+          if (x.type === 'radio') return '<p class="sub dq">' + esc(x.label) + '</p><div class="dradio">' + x.options.map(function (o) { return '<label><input type="radio" name="r_' + esc(x.id) + '" value="' + esc(o.v) + '" data-f="' + esc(x.id) + '"> ' + esc(o.t) + '</label>'; }).join('') + '</div>';
+          return '<label class="sub dq">' + esc(x.label) + (x.required ? '' : ' (opcional)') + '</label><textarea rows="3" data-f="' + esc(x.id) + '"></textarea>';
+        }).join('')
+        + '<p class="daccept">' + esc(d.accept || 'He leído el documento y lo acepto.') + '</p>'
+        + '<label class="sub">Tu firma</label><canvas class="sigpad" id="dSig"></canvas><button type="button" class="linkbtn" id="dClr">Borrar firma</button>'
+        + '<p class="muted small">Para firmar te enviamos un código de 6 cifras a tu correo.</p><button type="button" class="btn" id="dCode">Enviarme el código</button>'
+        + '<div id="dCodeBox" hidden><label class="sub" for="dCodeIn">Código del correo</label><input id="dCodeIn" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6 cifras"></div>'
+        + '<p id="dErr" class="error" hidden></p><button type="button" class="btn primary big" id="dSign" style="margin-top:16px">Firmar</button></div>';
+      window.scrollTo(0, 0);
+      var pad = sigPad($('dSig')), err = function (m) { $('dErr').textContent = m; $('dErr').hidden = !m; };
+      $('dBack').onclick = function () { docBack(); }; $('dClr').onclick = function () { pad.clear(); };
+      if (d.contract) $('dPdf').onclick = function () { busy(true, 'Abriendo…'); api({ action: 'docFile', recId: i.recId, which: 'contract' }).then(function (r) { busy(false); if (r && r.ok) openPdfB64(r); else toast((r && r.error) || 'No se pudo abrir'); }).catch(function () { busy(false); toast('No se pudo conectar'); }); };
+      $('dCode').onclick = function () {
+        busy(true, 'Enviando el código…');
+        api({ action: 'docSignStart', docId: i.id, recId: i.recId, sendCode: true }).then(function (r) { busy(false); if (!r || !r.ok) return err((r && r.error) || 'No se pudo enviar'); err(''); $('dCodeBox').hidden = false; $('dCode').textContent = 'Reenviar el código'; toast('Código enviado a ' + r.email); $('dCodeIn').focus(); })
+          .catch(function () { busy(false); err('No se pudo conectar.'); });
+      };
+      $('dSign').onclick = function () {
+        var vals = {}, miss = null;
+        f.forEach(function (x) {
+          var els = b.querySelectorAll('[data-f="' + x.id + '"]'), v;
+          if (x.type === 'check') v = els[0].checked; else if (x.type === 'radio') { v = ''; Array.prototype.forEach.call(els, function (e) { if (e.checked) v = e.value; }); } else v = els[0].value.trim();
+          vals[x.id] = v; if (x.required && (v === '' || v === false) && !miss) miss = x.label;
+        });
+        if (miss) return err('Completa: ' + miss);
+        if (!pad.used()) return err('Firma en el recuadro');
+        var code = ($('dCodeIn').value || '').replace(/\D/g, ''); if ($('dCodeBox').hidden) return err('Pulsa «Enviarme el código» y escribe el código que te llegue');
+        if (code.length !== 6) return err('Escribe el código de 6 cifras');
+        err(''); busy(true, 'Firmando…');
+        api({ action: 'docSign', docId: i.id, recId: i.recId, code: code, signature: pad.png(), values: vals, agent: navigator.userAgent }).then(function (r) {
+          busy(false); if (!r || !r.ok) return err((r && r.error) || 'No se pudo firmar');
+          state.docs = r; docBack('Firmado. Te hemos enviado una copia en PDF.');
+        }).catch(function (e) { busy(false); err(e && e.server ? e.message : 'No se pudo conectar.'); });
+      };
+    }).catch(function () { busy(false); toast('No se pudo conectar'); });
+  }
+
   /* ---------- servidor simulado (solo ?mock=1) ---------- */
   var mockDb = /[?&]seed=1/.test(location.search) ? [ // datos de ejemplo solo en modo demo (?mock=1&seed=1)
     { id: 'D1', clientId: 'a', reimb: true, date: '2026-11-05', event: 'Leyenda de Tartessos · 21–24 ene', concept: 'Diésel', supplier: 'Repsol', amount: 14, person: 'Persona A', status: 'Liquidado', paidOn: '2026-11-30' },
@@ -1297,6 +1446,24 @@
           if (body.action === 'teamLogin' || body.action === 'teamSetPin' || body.action === 'teamMe') {
             return mockApi({ action: 'login', password: 'demo' }).then(function (r) { r.config.events = r.config.events.filter(function (e) { return e.id !== 'proy'; }); res({ ok: true, session: body.action === 'teamMe' ? undefined : 'd'.repeat(96), config: r.config, me: meD }); });
           }
+          if (/^doc/.test(body.action)) { // v46: documentación simulada
+            var md = window.__mockDocs = window.__mockDocs || { items: [
+              { kind: 'up', id: 'dni', title: 'DNI o NIE (las dos caras)', required: true, state: 'falta', sides: ['Anverso', 'Reverso'], needsDate: true, hint: 'Foto nítida de cada cara, sin reflejos.' },
+              { kind: 'up', id: 'foto', title: 'Foto tipo carné', required: true, state: 'ok', date: '2026-12-10', sides: ['Foto'], hint: 'De frente, fondo claro.' },
+              { kind: 'up', id: 'licencia', title: 'Licencia federativa 2027', required: true, state: 'pronto', date: '2026-12-01', expires: '2026-12-31', sides: ['Licencia'], needsDate: true, hint: 'La de la RFEC.' },
+              { kind: 'up', id: 'cuenta', title: 'Certificado de titularidad de tu cuenta', required: true, state: 'falta', sides: ['Certificado'], hint: 'Lo descargas de tu banco.' },
+              { kind: 'up', id: 'conducir', title: 'Carnet de conducir (las dos caras)', required: false, state: 'falta', sides: ['Anverso', 'Reverso'], needsDate: true, hint: 'Si conduces la furgoneta.' },
+              { kind: 'sign', id: 'privacidad', title: 'Protección de datos personales', required: true, state: 'falta', intro: 'Te explicamos qué datos tuyos usa el club y para qué.' },
+              { kind: 'sign', id: 'imagen', title: 'Consentimiento de uso de imagen', required: true, state: 'ok', date: '2026-12-12' },
+              { kind: 'sign', id: 'material', recId: 'F-1', title: 'Acta de entrega de material · 15/12/2026', required: true, state: 'falta' }] };
+            var cnt = function () { var need = md.items.filter(function (x) { return x.required; }); return { ok: true, name: meD.name, role: 'staff', items: md.items, total: need.length, done: need.filter(function (x) { return /ok|pronto|club/.test(x.state); }).length }; };
+            var find = function () { return md.items.filter(function (x) { return x.id === body.docId && (x.recId || '') === (body.recId || ''); })[0]; };
+            if (body.action === 'docsMine') return res(cnt());
+            if (body.action === 'docUpload') { var u = find(); if (u.needsDate && !body.expires) return res({ ok: false, error: 'Indica la fecha de caducidad' }); u.state = 'ok'; u.date = todayISO(); u.expires = body.expires || ''; return res(Object.assign(cnt(), { saved: u.title })); }
+            if (body.action === 'docSignStart') { if (body.sendCode) return res({ ok: true, sent: true, email: 'pe…@ejemplo.es' }); var g = find(); return res({ ok: true, id: g.id, title: g.title, intro: 'Léelo con calma. Si tienes dudas, pregunta antes de firmar.', accept: 'He leído este documento y lo acepto.', html: '<p>De una parte, <b>C.D. PROBIKES MORÓN</b>… (texto de ejemplo).</p><h2>1. Objeto</h2><p>Texto de ejemplo del documento «' + esc(g.title) + '».</p><ul><li>Punto uno.</li><li>Punto dos.</li></ul>', fields: g.id === 'privacidad' ? [{ id: 'leido', type: 'check', label: 'He leído la información sobre protección de datos', required: true }] : (g.id === 'material' ? [{ id: 'obs', type: 'area', label: 'Observaciones', required: false }] : []) }); }
+            if (body.action === 'docSign') { if (body.code !== '111111') return res({ ok: false, error: 'Código incorrecto. Te quedan 4 intentos. (modo demo: 111111)' }); var s2 = find(); s2.state = s2.id === 'material' ? 'club' : 'ok'; s2.date = todayISO(); return res(Object.assign(cnt(), { signed: s2.title })); }
+            return res({ ok: false, error: 'Demo' });
+          }
           var b2 = Object.assign({}, body, { password: 'demo', pin: '123456' }); delete b2.teamSession;
           if (body.action === 'submit') { var pay = body.data.payer; b2.data = Object.assign({}, body.data, { person: pay === 'yo' ? meD.name : (pay === 'tarjeta' ? 'Tarjeta empresa' : 'Proveedor') }); }
           if (body.action === 'mine') { b2.person = meD.name; return mockApi(b2).then(function (r) { r.club = mockDb.filter(function (x) { return x.person !== meD.name && x.by === meD.name; }).map(function (x) { return { date: x.date, event: x.event, concept: x.concept, supplier: x.supplier, amount: x.amount, payer: x.person === 'Tarjeta empresa' ? 'Tarjeta del club' : 'Transferencia del club', status: x.person === 'Tarjeta empresa' ? 'No se liquida' : x.status }; }); r.clubTotal = r.club.reduce(function (t, x) { return t + Number(x.amount); }, 0); res(r); }); }
@@ -1339,6 +1506,7 @@
   ['teamEmail', 'teamPin', 'resetPin2'].forEach(function (i) { $(i).addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); $('teamLoginBtn').click(); } }); });
   $('tabUpload').addEventListener('click', function () { show('formView'); });
   $('tabMine').addEventListener('click', openMine);
+  $('tabDocs').addEventListener('click', function () { show('docsView'); openDocs(); });
   $('minePerson').addEventListener('change', onMinePersonChange);
   $('mineBtn').addEventListener('click', loadMine);
   $('minePin').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); loadMine(); } });

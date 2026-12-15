@@ -173,12 +173,13 @@
     /* En pantalla ancha la liquidación vive en la columna derecha de Revisar. */
     if (t === 'liq' && state.wide) { selectTab('rev'); var rr = $('revRight'); if (rr) rr.scrollIntoView({ block: 'start' }); return; }
     flushDeferred(true);
-    state.tab = t; ['pan', 'rev', 'bj', 'liq', 'his', 'imp', 'mas'].forEach(function (x) { $('tab-' + x).hidden = x !== t; });
+    state.tab = t; ['pan', 'rev', 'bj', 'liq', 'his', 'imp', 'mas', 'doc'].forEach(function (x) { $('tab-' + x).hidden = x !== t; });
     Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) { b.classList.toggle('active', b.dataset.tab === t); });
     var at = document.querySelector('.tab.active'); if (at && at.scrollIntoView) try { at.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
     window.scrollTo(0, 0); touch();
     if (t === 'his') loadHist();
     if (t === 'bj') loadBj();
+    if (t === 'doc') loadDoc();
   }
   /* Cambio de ancho (375 → 1440 px o al revés): se vuelve a dibujar con la otra disposición. */
   function onWide(m) {
@@ -859,6 +860,7 @@
   function paintBjTab() {
     var b = document.querySelector('.tab[data-tab="bj"]'); if (!b) return;
     b.hidden = !v40();
+    var bd = document.querySelector('.tab[data-tab="doc"]'); if (bd) { bd.hidden = !(state.rep && Number(state.rep.version) >= 46); if (bd.hidden && state.tab === 'doc') selectTab('pan'); }
     var n = state.bj ? state.bj.pending.length : (state.rep && state.rep.inbox ? Number(state.rep.inbox.pending) || 0 : 0);
     $('nBj').textContent = n ? '(' + n + ')' : '';
     if (!v40() && state.tab === 'bj') selectTab('rev');
@@ -1635,6 +1637,130 @@
       api({ action: 'adminSetTeamEmails', emails: emails }).then(function (res) { busy(false); if (!res || !res.ok) { msg('tmMsg', srvErr(res, 'No se pudo guardar'), false); return; } state.rep.team = res.team; msg('tmMsg', 'Guardado: ' + res.n + ' persona(s) con correo.', true); loadAcc(); });
     });
   }
+
+  /* ---------- v46: pestaña Documentación (expediente de cada persona, firma del club, paquetes, corredores) ---------- */
+  var DST = { ok: ['ok', 'Al día'], pronto: ['soon', 'Caduca pronto'], caducado: ['bad', 'Caducado'], falta: ['bad', 'Falta'], antigua: ['bad', 'Versión antigua'], club: ['soon', 'Falta firma del club'], borrador: ['off', 'Sin publicar'] };
+  function dmy(iso) { return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : ''; }
+  function loadDoc() {
+    var box = $('tab-doc'); if (!state.doc) box.innerHTML = '<p class="empty">Cargando la documentación…</p>';
+    api({ action: 'adminDocs' }).then(function (r) { if (!r || !r.ok) { box.innerHTML = '<p class="empty">' + esc(srvErr(r, 'No se pudo cargar')) + '</p>'; return; } state.doc = r; renderDoc(); })
+      .catch(function () { if (!state.doc) box.innerHTML = '<p class="empty">No se pudo conectar.</p>'; });
+  }
+  function docPending(p) { return p.items.filter(function (i) { return i.required && /falta|antigua|caducado/.test(i.state); }).length; }
+  function renderDoc() {
+    var d = state.doc, box = $('tab-doc'), q = (state.docQ || '').toLowerCase(), h = '';
+    var withPend = d.people.filter(function (p) { return docPending(p); }).length;
+    $('nDoc').textContent = withPend ? '(' + withPend + ')' : '';
+    h += '<div class="acard"><b>' + d.people.length + ' personas</b> · ' + (d.people.length - withPend) + ' con todo al día · ' + withPend + ' con pendientes'
+      + '<p class="muted small" style="margin:6px 0 0">Cada persona sube su documentación y firma desde la app del equipo (pestaña «Documentos»). Los archivos están en la carpeta privada «EXPEDIENTES SCOTT-ISB 2027 (PRIVADO)» de tu Drive. Cada vez que abres o descargas un documento queda anotado en la pestaña «Accesos documentación» de la hoja.</p>'
+      + '<p style="margin:10px 0 0">' + (d.signOn ? '<span class="pill rev">Documentos para firmar publicados</span> <button class="abtn link xs" type="button" id="dSignOff">Retirar</button>' : '<span class="pill pend">Los documentos para firmar aún no están publicados</span> <button class="abtn go xs" type="button" id="dSignOn">Publicar para firmar</button>') + '</p></div>';
+    if (d.pendingClub.length) {
+      h += '<div class="sec"><span>Pendiente de la firma del club (' + d.pendingClub.length + ')</span><button class="abtn go" type="button" id="dClubBtn">Firmar como club</button></div><div class="acard">'
+        + d.pendingClub.map(function (x) { return '<label class="qrow" style="grid-template-columns:auto 1fr auto"><input type="checkbox" class="dcl" value="' + esc(x.recId) + '" checked><span><b>' + esc(x.person) + '</b> · ' + esc(x.title) + '</span><span class="muted small">' + dmy(x.date.slice(0, 10)) + '</span></label>'; }).join('')
+        + '<div id="dClubBox" hidden></div></div>';
+    }
+    h += '<div class="sec"><span>Por persona</span><input id="dQ" type="search" placeholder="Buscar persona o documento" value="' + esc(state.docQ || '') + '" style="max-width:240px;min-height:40px"></div>'
+      + '<div class="dleg"><span><i style="border-color:var(--ok)"></i>Al día</span><span><i style="border-color:var(--warn)"></i>Caduca en 30 días</span><span><i style="border-color:var(--danger)"></i>Falta o caducado</span><span><b>Negrita</b> = para firmar · normal = para subir</span></div>';
+    d.people.filter(function (p) { return !q || p.name.toLowerCase().indexOf(q) >= 0 || p.items.some(function (i) { return i.title.toLowerCase().indexOf(q) >= 0; }); }).forEach(function (p) {
+      var pend = docPending(p), pc = p.total ? Math.round(p.done / p.total * 100) : 100;
+      h += '<details class="dper"' + (q ? ' open' : '') + '><summary><b>' + esc(p.name) + '</b><span class="pill">' + (p.role === 'corredor' ? 'Corredor' : 'Staff') + '</span><span class="dmini"><i style="width:' + pc + '%"></i></span><span class="dn">' + (pend ? pend + ' pendiente' + (pend === 1 ? '' : 's') : 'Al día') + '</span></summary><div class="dchips">'
+        + p.items.map(function (i) {
+          var st = DST[i.state] || DST.falta, cls = 'dchip ' + (i.kind === 'sign' ? 'sign ' : '') + (!i.required && i.state === 'falta' ? 'opt' : st[0]) + (i.recId && i.state !== 'falta' && i.state !== 'borrador' ? ' open' : '');
+          var sub = !i.required && i.state === 'falta' ? 'Opcional' : st[1] + (i.expires ? ' · ' + dmy(i.expires) : (i.date && i.state !== 'falta' ? ' · ' + dmy(i.date) : ''));
+          return '<button type="button" class="' + cls + '" data-rec="' + esc(i.recId || '') + '" data-n="' + (i.nfiles || 1) + '" data-p="' + esc(p.name) + '">' + esc(i.title) + '<small>' + esc(sub) + '</small></button>';
+        }).join('') + '</div></details>';
+    });
+    h += '<div class="sec"><span>Preparar paquete (ZIP)</span></div><div class="acard"><p class="muted small" style="margin:0 0 8px">Para mandar a una organización, al seguro o al hotel: elige personas y documentos y se descarga un ZIP.</p>'
+      + '<p class="sub">Personas <button class="abtn link xs" type="button" id="dAllP">Todas</button></p><div class="dgrid">' + d.people.map(function (p) { return '<label><input type="checkbox" class="dpp" value="' + esc(p.name) + '"> ' + esc(p.name) + '</label>'; }).join('') + '</div>'
+      + '<p class="sub" style="margin-top:12px">Documentos</p><div class="dgrid">' + d.up.concat(d.sign.filter(function (x) { return !x.repeat; }).map(function (x) { return { id: x.id, title: x.title, sign: 1 }; })).map(function (x) { return '<label><input type="checkbox" class="dpd" value="' + esc(x.id) + '"> ' + (x.sign ? '<b>' + esc(x.title) + '</b>' : esc(x.title)) + '</label>'; }).join('') + '</div>'
+      + '<button class="abtn go" type="button" id="dPack" style="margin-top:12px">Descargar ZIP</button><div id="dPackMsg" class="msg"></div></div>';
+    h += '<div class="sec"><span>Nuevo documento para firmar</span></div><div class="acard"><p class="muted small" style="margin:0 0 8px">Acta de entrega de material o un contrato / convenio en PDF. Lo firma la persona en la app y después el club.</p>'
+      + '<label class="sub">Persona</label><select id="dNP">' + d.people.map(function (p) { return '<option>' + esc(p.name) + '</option>'; }).join('') + '</select>'
+      + '<label class="sub" style="margin-top:8px">Tipo</label><select id="dNT"><option value="material">Acta de entrega de material</option><option value="contrato">Contrato o convenio (PDF)</option></select>'
+      + '<div id="dNMat"><p class="sub" style="margin-top:8px">Material (nombre · unidades · nº de serie o talla)</p><div id="dItems"></div><button class="abtn link xs" type="button" id="dAddItem">+ Añadir línea</button></div>'
+      + '<div id="dNCon" hidden><label class="sub" style="margin-top:8px">Título</label><input id="dNTit" placeholder="Convenio de colaboración 2027"><label class="sub" style="margin-top:8px">PDF del contrato</label><input id="dNFile" type="file" accept="application/pdf"></div>'
+      + '<label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:14px"><input type="checkbox" id="dNMail" checked> Avisarle por correo</label>'
+      + '<button class="abtn go" type="button" id="dNew" style="margin-top:10px">Crear documento</button><div id="dNewMsg" class="msg"></div></div>';
+    var riders = d.people.filter(function (p) { return p.role === 'corredor'; });
+    h += '<div class="sec"><span>Corredores</span></div><div class="acard"><p class="muted small" style="margin:0 0 8px">El staff sale de la lista de la app de gastos. Aquí das de alta a los corredores: entran en la app con su correo y un PIN, y solo ven «Documentos».</p>'
+      + (riders.length ? riders.map(function (p) { return '<div class="qrow acc"><span><b>' + esc(p.name) + '</b><br><span class="muted small">' + esc(p.email || 'sin correo') + '</span></span><span></span><span><button class="abtn link xs" type="button" data-rdel="' + esc(p.name) + '">Dar de baja</button></span></div>'; }).join('') : '<p class="muted small">Todavía no hay corredores.</p>')
+      + '<div class="ditem" style="grid-template-columns:1fr 1fr auto;margin-top:10px"><input id="dRN" placeholder="Nombre y apellidos"><input id="dRE" type="email" placeholder="correo@ejemplo.com"><button class="abtn go" type="button" id="dRAdd">Añadir</button></div><div id="dRMsg" class="msg"></div>'
+      + '<p class="muted small" style="margin:8px 0 0">Para enviarle el acceso: Más › Acceso del equipo a la app › «Enviar acceso».</p></div>';
+    box.innerHTML = h; wireDoc();
+  }
+  function docSigPad(cv) {
+    var ctx = cv.getContext('2d'), drawing = false, used = false, last = null, r = window.devicePixelRatio || 1;
+    cv.width = cv.clientWidth * r; cv.height = 170 * r; ctx.scale(r, r); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.strokeStyle = '#10243a';
+    function pt(e) { var b = cv.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; }
+    cv.addEventListener('pointerdown', function (e) { drawing = true; last = pt(e); try { cv.setPointerCapture(e.pointerId); } catch (x) {} e.preventDefault(); });
+    cv.addEventListener('pointermove', function (e) { if (!drawing) return; var p = pt(e); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p; used = true; e.preventDefault(); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) { cv.addEventListener(ev, function () { drawing = false; }); });
+    return { clear: function () { ctx.clearRect(0, 0, cv.width, cv.height); used = false; }, used: function () { return used; }, png: function () { return cv.toDataURL('image/png'); } };
+  }
+  function b64Open(r, download) {
+    var bin = atob(r.base64), a = new Uint8Array(bin.length); for (var k = 0; k < bin.length; k++) a[k] = bin.charCodeAt(k);
+    var url = URL.createObjectURL(new Blob([a], { type: r.mime || 'application/zip' }));
+    if (download) { var l = document.createElement('a'); l.href = url; l.download = r.name; document.body.appendChild(l); l.click(); l.remove(); return; }
+    var w = window.open(url, '_blank'); if (!w) location.href = url;
+  }
+  function docItemRow() { var d = document.createElement('div'); d.className = 'ditem'; d.innerHTML = '<input class="diN" placeholder="Bici SCOTT…"><input class="diU" type="number" min="1" value="1"><input class="diR" placeholder="Nº serie / talla"><button class="abtn link xs" type="button">✕</button>'; d.querySelector('button').onclick = function () { d.remove(); }; $('dItems').appendChild(d); }
+  function wireDoc() {
+    var d = state.doc, act = function (body, okMsg, msgId) {
+      busy(true, 'Un momento…'); touch();
+      return api(body).then(function (r) { busy(false); if (!r || !r.ok) { if (msgId && $(msgId)) msg(msgId, srvErr(r, 'No se pudo'), false); else toast(srvErr(r, 'No se pudo')); return null; } if (r.people) { state.doc = r; renderDoc(); } if (okMsg) toast(okMsg); return r; })
+        .catch(function () { busy(false); toast('No se pudo conectar'); return null; });
+    };
+    var q = $('dQ'); q.addEventListener('input', function () { state.docQ = q.value; clearTimeout(state.docQT); state.docQT = setTimeout(function () { renderDoc(); var n = $('dQ'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 350); });
+    if ($('dSignOn')) $('dSignOn').onclick = function () { if (confirm('¿Publicar los documentos para firmar? A partir de ahora le aparecerán a cada persona como pendientes y recibirán los avisos. Antes conviene que la gestoría o un abogado revise los textos.')) act({ action: 'adminDocsConfig', signOn: true }, 'Publicados'); };
+    if ($('dSignOff')) $('dSignOff').onclick = function () { if (confirm('¿Retirar los documentos para firmar? Lo ya firmado se conserva.')) act({ action: 'adminDocsConfig', signOn: false }, 'Retirados'); };
+    Array.prototype.forEach.call(document.querySelectorAll('#tab-doc .dchip.open'), function (c) {
+      c.addEventListener('click', function () {
+        var n = Number(c.dataset.n) || 1, idx = 0;
+        if (n > 1) { var a = prompt('Este documento tiene ' + n + ' archivos. ¿Cuál quieres ver? (1-' + n + ')', '1'); if (!a) return; idx = Math.max(0, Math.min(n - 1, (Number(a) || 1) - 1)); }
+        busy(true, 'Abriendo…'); touch();
+        api({ action: 'adminDocFile', recId: c.dataset.rec, idx: idx }).then(function (r) { busy(false); if (r && r.ok) b64Open(r); else if (r && r.url) window.open(r.url, '_blank'); else toast(srvErr(r, 'No se pudo abrir')); }).catch(function () { busy(false); toast('No se pudo conectar'); });
+      });
+    });
+    if ($('dClubBtn')) $('dClubBtn').onclick = function () {
+      var b = $('dClubBox'); b.hidden = false;
+      b.innerHTML = '<p class="sub" style="margin-top:10px">Firma del presidente</p><canvas class="sigpad" id="dClubSig"></canvas><button class="abtn link xs" type="button" id="dClubClr">Borrar firma</button> <button class="abtn xs" type="button" id="dClubCode">Enviarme el código</button>'
+        + '<div style="display:flex;gap:8px;margin-top:8px;align-items:center"><input id="dClubCodeIn" inputmode="numeric" maxlength="6" placeholder="Código de 6 cifras" style="max-width:180px"><button class="abtn go" type="button" id="dClubGo">Firmar los marcados</button></div><div id="dClubMsg" class="msg"></div>';
+      var pad = docSigPad($('dClubSig'));
+      $('dClubClr').onclick = function () { pad.clear(); };
+      $('dClubCode').onclick = function () { act({ action: 'adminClubSign', sendCode: true }, 'Código enviado a tu correo', 'dClubMsg'); };
+      $('dClubGo').onclick = function () {
+        var ids = Array.prototype.map.call(document.querySelectorAll('.dcl:checked'), function (x) { return x.value; }), code = $('dClubCodeIn').value.replace(/\D/g, '');
+        if (!ids.length) return msg('dClubMsg', 'Marca al menos un documento', false);
+        if (!pad.used()) return msg('dClubMsg', 'Firma en el recuadro', false);
+        if (code.length !== 6) return msg('dClubMsg', 'Pide el código y escríbelo', false);
+        act({ action: 'adminClubSign', code: code, signature: pad.png(), recIds: ids }, null, 'dClubMsg').then(function (r) { if (r) toast(r.signedNow + ' documento(s) firmados por el club. Copia enviada a cada persona.'); });
+      };
+    };
+    $('dAllP').onclick = function () { var all = document.querySelectorAll('.dpp'), on = Array.prototype.some.call(all, function (x) { return !x.checked; }); Array.prototype.forEach.call(all, function (x) { x.checked = on; }); };
+    $('dPack').onclick = function () {
+      var pp = Array.prototype.map.call(document.querySelectorAll('.dpp:checked'), function (x) { return x.value; }), dd = Array.prototype.map.call(document.querySelectorAll('.dpd:checked'), function (x) { return x.value; });
+      if (!pp.length || !dd.length) return msg('dPackMsg', 'Elige al menos una persona y un documento', false);
+      busy(true, 'Preparando el ZIP…'); touch();
+      api({ action: 'adminDocPack', people: pp, docs: dd }).then(function (r) { busy(false); if (!r || !r.ok) return msg('dPackMsg', srvErr(r, 'No se pudo'), false); b64Open({ base64: r.base64, name: r.name, mime: 'application/zip' }, true); msg('dPackMsg', 'Descargado: ' + r.n + ' archivos.', true); })
+        .catch(function () { busy(false); msg('dPackMsg', 'No se pudo conectar', false); });
+    };
+    docItemRow(); $('dAddItem').onclick = docItemRow;
+    $('dNT').onchange = function () { var m = $('dNT').value === 'material'; $('dNMat').hidden = !m; $('dNCon').hidden = m; };
+    $('dNew').onclick = function () {
+      var body = { action: 'adminDocCreate', person: $('dNP').value, docId: $('dNT').value, notify: $('dNMail').checked };
+      var go = function () { act(body, null, 'dNewMsg').then(function (r) { if (r) toast('Documento creado. ' + (body.notify ? 'Le hemos avisado por correo.' : '')); }); };
+      if (body.docId === 'material') {
+        body.items = Array.prototype.map.call(document.querySelectorAll('#dItems .ditem'), function (x) { return { item: x.querySelector('.diN').value.trim(), units: Number(x.querySelector('.diU').value) || 1, ref: x.querySelector('.diR').value.trim() }; }).filter(function (x) { return x.item; });
+        if (!body.items.length) return msg('dNewMsg', 'Añade al menos un material', false);
+        return go();
+      }
+      var f = $('dNFile').files && $('dNFile').files[0]; if (!f) return msg('dNewMsg', 'Elige el PDF', false);
+      if (f.size > 9.5 * 1048576) return msg('dNewMsg', 'El PDF ocupa demasiado (máx. 10 MB)', false);
+      var rd = new FileReader(); rd.onload = function () { body.title = $('dNTit').value.trim(); body.file = { name: f.name, mime: 'application/pdf', base64: String(rd.result).split(',')[1] }; go(); }; rd.readAsDataURL(f);
+    };
+    $('dRAdd').onclick = function () { var n = $('dRN').value.trim(), e = $('dRE').value.trim(); if (n.length < 3) return msg('dRMsg', 'Escribe nombre y apellidos', false); act({ action: 'adminRiders', op: 'add', name: n, email: e }, null, 'dRMsg').then(function (r) { if (r) { state.acc = r.team; loadDoc(); toast(n + ' dado de alta'); } }); };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-rdel]'), function (b) { b.onclick = function () { var n = b.dataset.rdel; if (confirm('¿Dar de baja a ' + n + '? Ya no podrá entrar en la app; su documentación se conserva.')) act({ action: 'adminRiders', op: 'remove', name: n }, null, 'dRMsg').then(function (r) { if (r) { state.acc = r.team; loadDoc(); toast(n + ' dado de baja'); } }); }; });
+  }
   /* ---------- v45: acceso del equipo (correo + PIN personal) ---------- */
   function accHtml() {
     var a = state.acc;
@@ -1838,7 +1964,7 @@
       var pres = { ok: true, items: bud.map(function (b) { return { partida: b[0], previsto: b[1], real: be[b[0]] ? be[b[0]].total : 0, dates: '', closing: '' }; }), totalPrevisto: bud.reduce(function (a, b) { return a + b[1]; }, 0) };
       /* demo: window.__mockOld = true simula el servidor antiguo (sin version ni novedades v38); window.__mockSync = true, volcado pendiente. El refresco con fresh:true tarda 600 ms, como una red real. */
       var old = !!window.__mockOld || /[?&]old=1/.test(location.search), syncP = !!window.__mockSync || /[?&]sync=1/.test(location.search); /* también ?mock=1&old=1 y ?mock=1&sync=1 */
-      var rep38 = old ? {} : { version: 43, cuadre: { ok: true, lastDate: '2026-12-10', items: [
+      var rep38 = old ? {} : { version: 46, cuadre: { ok: true, lastDate: '2026-12-10', items: [
         { k: 'extracto', title: 'Extracto del banco', st: 'ok', sub: 'último movimiento hace 5 días (2026-12-10) · saldo 12345 €', n: 0, list: [] },
         { k: 'banco', title: 'Movimientos del banco sin cruzar', st: 'warn', n: 2, sub: '2 por confirmar · entradas 99 € · salidas 15,06 €', list: [{ t: 'ABONO DE EJEMPLO', s: '2026-12-08', amount: 99, apunte: 501 }, { t: 'PAGO CON TARJETA DE EJEMPLO', s: '2026-12-01 · Falta la factura', amount: -15.06, apunte: 502 }] },
         { k: 'emitidas', title: 'Facturas emitidas sin cobrar', st: 'ok', n: 0, sub: 'todas cobradas', list: [] },
@@ -1937,6 +2063,27 @@
       if (!mock.ai.hasKey) return bad('Falta la clave de la IA');
       if (window.__mockAiFail) return bad('La IA no ha respondido (error 401): revisa la clave');
       return ok({ model: mock.ai.model, ms: 840 });
+    }
+    if (/^adminDoc|^adminClubSign|^adminRiders/.test(b.action)) { // v46: documentación simulada (datos inventados)
+      var MD = mock.docs = mock.docs || (function () {
+        var it = function (k, id, t, st, req, extra) { return Object.assign({ kind: k, id: id, title: t, state: st, required: req, recId: st === 'falta' ? '' : 'R-' + id + Math.random().toString(36).slice(2, 6), nfiles: id === 'dni' ? 2 : 1 }, extra || {}); };
+        var base = function (role, a) { return [it('up', 'dni', 'DNI o NIE (las dos caras)', a[0], true, a[0] === 'ok' ? { expires: '2030-04-02' } : {}), it('up', 'foto', 'Foto tipo carné', a[1], true), it('up', 'licencia', 'Licencia federativa 2027', a[2], true, a[2] !== 'falta' ? { expires: a[2] === 'pronto' ? '2027-01-05' : '2027-12-31' } : {}),
+          role === 'corredor' ? it('up', 'apto', 'Certificado médico de aptitud', a[3], true) : it('up', 'cuenta', 'Certificado de titularidad de tu cuenta', a[3], true), it('up', 'pasaporte', 'Pasaporte', 'falta', false),
+          it('sign', 'privacidad', 'Protección de datos personales', a[4], true, { date: '2026-12-14' }), it('sign', 'imagen', 'Consentimiento de uso de imagen', a[5], true, { date: '2026-12-14' })]; };
+        var P = [['Persona A', 'staff', ['ok', 'ok', 'ok', 'ok', 'ok', 'ok']], ['Persona B', 'staff', ['ok', 'falta', 'pronto', 'falta', 'ok', 'falta']], ['Corredor C', 'corredor', ['falta', 'falta', 'falta', 'falta', 'falta', 'falta']], ['Corredora D', 'corredor', ['ok', 'ok', 'ok', 'ok', 'ok', 'ok']]];
+        return { signOn: true, people: P.map(function (x) { var items = base(x[1], x[2]); if (x[0] === 'Corredora D') items.push({ kind: 'sign', id: 'material', title: 'Acta de entrega de material · 12/12/2026', state: 'club', required: true, recId: 'F-9', date: '2026-12-12' }); return { name: x[0], role: x[1], email: x[0].replace(/ /g, '').toLowerCase() + '@ejemplo.es', items: items }; }) };
+      })();
+      var dout = function () { MD.people.forEach(function (p) { var need = p.items.filter(function (i) { return i.required; }); p.total = need.length; p.done = need.filter(function (i) { return /ok|pronto|club/.test(i.state); }).length; });
+        var pc = []; MD.people.forEach(function (p) { p.items.forEach(function (i) { if (i.state === 'club') pc.push({ recId: i.recId, person: p.name, title: i.title, date: i.date }); }); });
+        return ({ people: MD.people, pendingClub: pc, signOn: MD.signOn, up: [{ id: 'dni', title: 'DNI o NIE (las dos caras)' }, { id: 'foto', title: 'Foto tipo carné' }, { id: 'licencia', title: 'Licencia federativa 2027' }, { id: 'apto', title: 'Certificado médico de aptitud' }, { id: 'pasaporte', title: 'Pasaporte' }],
+          sign: [{ id: 'privacidad', title: 'Protección de datos personales' }, { id: 'imagen', title: 'Consentimiento de uso de imagen' }, { id: 'material', title: 'Acta de entrega de material', repeat: true }] }); };
+      if (b.action === 'adminDocsConfig') MD.signOn = !!b.signOn;
+      if (b.action === 'adminDocFile') return ok({ name: 'ejemplo.svg', mime: 'image/svg+xml', base64: btoa('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="380"><rect width="600" height="380" fill="#dde"/><text x="40" y="200" font-size="40">DOCUMENTO DE EJEMPLO</text></svg>') });
+      if (b.action === 'adminDocPack') return ok({ name: 'Documentacion SCOTT-ISB demo.zip', base64: btoa('demo'), n: b.people.length * b.docs.length });
+      if (b.action === 'adminClubSign') { if (b.sendCode) return ok({ sent: true }); if (b.code !== '111111') return bad('Código incorrecto (modo demo: 111111)'); var sn = 0; MD.people.forEach(function (p) { p.items.forEach(function (i) { if (b.recIds.indexOf(i.recId) >= 0) { i.state = 'ok'; sn++; } }); }); var dr1 = dout(); dr1.signedNow = sn; return ok(dr1); }
+      if (b.action === 'adminDocCreate') { var pp = MD.people.filter(function (p) { return p.name === b.person; })[0]; pp.items.push({ kind: 'sign', id: b.docId, title: b.docId === 'material' ? 'Acta de entrega de material · hoy' : (b.title || 'Contrato'), state: 'falta', required: true, recId: 'F-' + Date.now() }); var dr2 = dout(); dr2.created = 'F-1'; return ok(dr2); }
+      if (b.action === 'adminRiders') { if (b.op === 'add') MD.people.push({ name: b.name, role: 'corredor', email: b.email, items: [] }); else MD.people = MD.people.filter(function (p) { return p.name !== b.name; }); var dr3 = dout(); dr3.team = []; return ok(dr3); }
+      return ok(dout());
     }
     if (b.action === 'adminTeam' || b.action === 'adminTeamAction') {
       mock.acc = mock.acc || {};
