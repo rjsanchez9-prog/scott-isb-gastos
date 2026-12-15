@@ -335,10 +335,46 @@
     $('tab-pan').innerHTML = '<div class="pan">'
       + (si && si.email ? '<p class="muted small" style="margin:0 0 10px">Has entrado como ' + esc(si.email) + (si.expires ? ' · la sesión caduca el ' + esc(dmy(si.expires, true)) : '') + '</p>' : '')
       + '<div class="kpis">' + k.join('') + '</div>'
+      + panBudget()
       + '<div class="pgrid"><div class="card"><h2>Próximos plazos</h2>' + plz + '</div>'
       + '<div class="card"><h2>Acciones rápidas</h2><div class="qacts">' + acts.map(function (a) { return '<button class="btn" type="button" data-go="' + a[0] + '">' + esc(a[1]) + '</button>'; }).join('') + '</div>'
       + (warnHtml() ? '<h2 style="margin-top:14px">Avisos</h2>' + warnHtml() : '') + '</div></div></div>';
     Array.prototype.forEach.call($('tab-pan').querySelectorAll('[data-go]'), function (b) { b.addEventListener('click', function () { selectTab(b.dataset.go); }); });
+    var pz = $('tab-pan').querySelector('.pbzero'); if (pz) pz.addEventListener('toggle', function () { state.pbZeroOpen = pz.open; });
+  }
+  /** Presupuesto por partida (v42): cuánto se ha consumido de cada partida. Real = gasto sin IVA recuperable (byEvent, al momento); previsto = hoja «Presupuesto». */
+  function panBudget() {
+    var r = state.rep, P = r.presupuesto;
+    if (!P || P.ok === false || !Array.isArray(P.items) || !P.items.length) return '';
+    var real = {}, conc = {}, cnt = {};
+    (r.byEvent || []).forEach(function (e) { var k = normKey(e.partida); real[k] = r2((real[k] || 0) + (Number(e.total) || 0)); cnt[k] = (cnt[k] || 0) + (Number(e.count) || 0); conc[k] = conc[k] || {}; Object.keys(e.byConcept || {}).forEach(function (c) { conc[k][c] = r2((conc[k][c] || 0) + (Number(e.byConcept[c]) || 0)); }); });
+    var seen = {}, used = [], zero = [], totR = 0, totP = 0;
+    P.items.forEach(function (it) {
+      var k = normKey(it.partida), pv = Number(it.previsto) || 0, rv = real[k] != null ? real[k] : (Number(it.real) || 0); seen[k] = 1;
+      totP = r2(totP + pv); totR = r2(totR + rv);
+      var row = { name: it.partida, dates: it.dates || '', pv: pv, rv: rv, pc: pv > 0 ? rv / pv * 100 : (rv > 0 ? 999 : 0), conc: conc[k] || {}, n: cnt[k] || 0 };
+      (rv > 0 ? used : zero).push(row);
+    });
+    (r.byEvent || []).forEach(function (e) { var k = normKey(e.partida); if (seen[k]) return; seen[k] = 1; var rv = real[k] || 0; if (rv <= 0) return; totR = r2(totR + rv); used.push({ name: e.partida, dates: '', pv: 0, rv: rv, pc: 999, conc: conc[k] || {}, n: cnt[k] || 0, nobud: true }); });
+    used.sort(function (a, b) { return b.pc - a.pc || b.rv - a.rv; });
+    function st(x) { return x.pc > 100 ? 'bad' : (x.pc >= 80 ? 'warn' : 'ok'); }
+    function bar(x) {
+      var w = Math.min(100, x.pv > 0 ? x.pc : 100), over = x.pv > 0 && x.rv > x.pv + 0.004;
+      var cs = Object.keys(x.conc).filter(function (c) { return x.conc[c] > 0; }).sort(function (a, b) { return x.conc[b] - x.conc[a]; });
+      var right = x.pv > 0 ? fmt(x.rv) + ' / ' + fmt(x.pv) + ' € <b>' + Math.round(x.pc) + ' %</b>' : fmt(x.rv) + ' € <b>' + (x.nobud ? 'fuera del presupuesto' : 'sin previsto') + '</b>';
+      return '<details class="pbr p-' + st(x) + '"><summary><div class="pbt"><span class="pbn">' + esc(x.name) + (x.dates ? '<small> · ' + esc(x.dates) + '</small>' : '') + '</span><span class="pbv">' + right + '</span></div>'
+        + '<div class="pbbar" role="img" aria-label="' + esc(x.name) + ': ' + (x.pv > 0 ? Math.round(x.pc) + ' % consumido' : 'sin previsto') + '"><i style="width:' + w.toFixed(1) + '%"></i></div></summary>'
+        + '<div class="pbd">' + (cs.length ? cs.map(function (c) { return '<div class="pbc"><span>' + esc(c) + '</span><span>' + fmt(x.conc[c]) + ' €</span></div>'; }).join('') : '')
+        + '<div class="muted small" style="margin-top:4px">' + plural(x.n, 'gasto', 'gastos') + (x.pv > 0 ? (over ? ' · se ha pasado en ' + fmt(r2(x.rv - x.pv)) + ' €' : ' · quedan ' + fmt(r2(x.pv - x.rv)) + ' €') : '') + '</div></div></details>';
+    }
+    var pc = totP > 0 ? Math.round(totR / totP * 100) : 0, zp = zero.reduce(function (a, x) { return a + x.pv; }, 0);
+    var h = '<div class="card pbud"><div class="pbhead"><h2>Presupuesto por partida</h2><span class="muted small">' + fmt(totR) + ' € de ' + fmt(totP) + ' € · ' + pc + ' % · quedan ' + fmt(r2(totP - totR)) + ' €</span></div>'
+      + '<div class="pbbar pbtot p-' + (pc > 100 ? 'bad' : (pc >= 80 ? 'warn' : 'ok')) + '"><i style="width:' + Math.min(100, pc) + '%"></i></div>'
+      + (used.length ? used.map(bar).join('') : '<p class="muted small">Todavía no hay gastos en ninguna partida.</p>')
+      + (zero.length ? '<details class="pbzero"' + (state.pbZeroOpen ? ' open' : '') + '><summary class="muted small">Partidas sin gasto todavía (' + zero.length + ') · ' + fmt(zp) + ' € previstos</summary><div class="pbzl">'
+        + zero.slice().sort(function (a, b) { return b.pv - a.pv; }).map(function (x) { return '<div class="pbc"><span>' + esc(x.name) + (x.dates ? '<small class="muted"> · ' + esc(x.dates) + '</small>' : '') + '</span><span>' + fmt(x.pv) + ' €</span></div>'; }).join('') + '</div></details>' : '')
+      + '<p class="muted small" style="margin:8px 0 0">Sin IVA (como la hoja del presupuesto). Verde hasta el 80 %, ámbar del 80 al 100 %, rojo si se pasa. Toca una partida para ver en qué se ha gastado.</p></div>';
+    return h;
   }
 
   /* ---------- gráficos (SVG a mano) ---------- */

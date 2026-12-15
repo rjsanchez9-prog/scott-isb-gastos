@@ -166,6 +166,18 @@
     .plz.p-bad b{color:var(--danger)}.plz.p-warn b{color:var(--warn)}.plz.p-ok b{color:var(--ok)}
     .qacts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}.qacts .btn{min-height:46px;font-size:15px}
     .pan h2{font-size:16px;margin:0 0 8px}
+    .pbud{margin:0 0 14px}.pbhead{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 12px}.pbhead h2{margin:0}
+    .pbbar{display:block;height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:6px}.pbbar i{display:block;height:100%;border-radius:4px;background:var(--ok)}
+    .pbtot{height:10px;margin:8px 0 6px}
+    .p-warn .pbbar i,.pbtot.p-warn i{background:var(--warn)}.p-bad .pbbar i,.pbtot.p-bad i{background:var(--danger)}
+    .pbr{border-top:1px solid var(--line);padding:9px 0}.pbr>summary{list-style:none;cursor:pointer}.pbr>summary::-webkit-details-marker{display:none}
+    .pbt{display:flex;justify-content:space-between;gap:10px;align-items:baseline}.pbn{font-weight:600;font-size:14px;min-width:0;overflow-wrap:anywhere}.pbn small{font-weight:400;color:var(--muted)}
+    .pbv{font-size:12.5px;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--muted)}.pbv b{color:var(--text);margin-left:4px}
+    .p-warn .pbv b{color:var(--warn)}.p-bad .pbv b{color:var(--danger)}
+    .pbd{padding:8px 0 2px 10px;border-left:2px solid var(--line);margin-top:8px}
+    .pbc{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:2px 0;font-variant-numeric:tabular-nums}
+    .pbzero{border-top:1px solid var(--line);padding-top:9px}.pbzero>summary{cursor:pointer}.pbzl{padding-top:6px}
+    @media(max-width:420px){.pbt{flex-direction:column;gap:2px}.pbv{white-space:normal}}
     #lgEmail{width:100%;min-height:52px;padding:12px 14px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);color:var(--text);font:inherit;font-size:16px;appearance:none;-webkit-appearance:none}
     .lglinks{display:flex;gap:8px;margin-top:12px}.lglinks .abtn{flex:1}
     .lgcode{font-size:26px;letter-spacing:8px;text-align:center;font-variant-numeric:tabular-nums}
