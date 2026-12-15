@@ -334,6 +334,7 @@
     var si = state.sinfo;
     $('tab-pan').innerHTML = '<div class="pan">'
       + (si && si.email ? '<p class="muted small" style="margin:0 0 10px">Has entrado como ' + esc(si.email) + (si.expires ? ' · la sesión caduca el ' + esc(dmy(si.expires, true)) : '') + '</p>' : '')
+      + panCuadre()
       + '<div class="kpis">' + k.join('') + '</div>'
       + panBudget()
       + '<div class="pgrid"><div class="card"><h2>Próximos plazos</h2>' + plz + '</div>'
@@ -341,6 +342,41 @@
       + (warnHtml() ? '<h2 style="margin-top:14px">Avisos</h2>' + warnHtml() : '') + '</div></div></div>';
     Array.prototype.forEach.call($('tab-pan').querySelectorAll('[data-go]'), function (b) { b.addEventListener('click', function () { selectTab(b.dataset.go); }); });
     var pz = $('tab-pan').querySelector('.pbzero'); if (pz) pz.addEventListener('toggle', function () { state.pbZeroOpen = pz.open; });
+  }
+  /** ¿Está todo cuadrado? (v43): comprobaciones del servidor con la hoja de caja + desviaciones del presupuesto (calculadas aquí). */
+  function panCuadre() {
+    var r = state.rep, C = r.cuadre;
+    if (!C) return '';
+    var items = (C.ok && Array.isArray(C.items) ? C.items.slice() : []), dev = budgetDev();
+    if (dev) items.push(dev);
+    var ICON = { ok: '✓', warn: '!', bad: '✕' }, ORDER = { bad: 0, warn: 1, ok: 2 };
+    var MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    function pretty(t) { return String(t == null ? '' : t).replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3/$2/$1').replace(/(\d{4})-(\d{2})(?![\d\/])/g, function (m, y, mo) { return MES[Number(mo) - 1] + ' de ' + y; }).replace(/(^|[^\d,.])(-?\d+(?:\.\d+)?) €/g, function (m, p, n) { return p + fmt(Number(n)) + ' €'; }); }
+    var bad = items.filter(function (x) { return x.st === 'bad'; }).length, warn = items.filter(function (x) { return x.st === 'warn'; }).length;
+    var head = !C.ok ? '<span class="cqst warn">No se pudo leer la hoja de caja</span>' : (bad ? '<span class="cqst bad">' + plural(bad, 'cosa no cuadra', 'cosas no cuadran') + '</span>' : (warn ? '<span class="cqst warn">' + plural(warn, 'cosa por revisar', 'cosas por revisar') + '</span>' : '<span class="cqst ok">Todo cuadrado</span>'));
+    items.sort(function (a, b) { return ORDER[a.st] - ORDER[b.st]; });
+    var rows = items.map(function (x) {
+      var list = (x.list || []).slice(0, 30).map(function (l) { return '<div class="cql"><div><div>' + esc(pretty(l.t)) + '</div><div class="muted small">' + esc(pretty(l.s || '')) + '</div></div>' + (l.amount != null ? '<b>' + fmt(l.amount) + ' €</b>' : '') + '</div>'; }).join('');
+      var more = (x.list || []).length > 30 ? '<p class="muted small">… y ' + ((x.list || []).length - 30) + ' más</p>' : '';
+      return '<details class="cqr c-' + x.st + '"' + (x.list && x.list.length ? '' : ' data-empty="1"') + '><summary><span class="cqi">' + ICON[x.st] + '</span><span class="cqt"><b>' + esc(x.title) + '</b><span class="muted small">' + esc(pretty(x.sub || '')) + '</span></span>'
+        + (x.n ? '<span class="cqn">' + x.n + '</span>' : '') + '</summary>' + (list ? '<div class="cqd">' + list + more + '</div>' : '') + '</details>';
+    }).join('');
+    return '<div class="card cq"><div class="pbhead"><h2>¿Está todo cuadrado?</h2>' + head + '</div>'
+      + (C.ok ? rows : '<p class="muted small">' + esc(C.error || 'Sin datos') + '</p>')
+      + '<p class="muted small" style="margin:8px 0 0">Cruza la hoja de caja (movimientos del banco' + (C.lastDate ? ' hasta el ' + esc(dmy(C.lastDate)) : '') + ') con lo registrado aquí. Toca una línea para ver el detalle.</p></div>';
+  }
+  /** Desviaciones del presupuesto: partidas al 80 % o más (ámbar) o pasadas (rojo). */
+  function budgetDev() {
+    var r = state.rep, P = r.presupuesto;
+    if (!P || P.ok === false || !Array.isArray(P.items) || !P.items.length) return null;
+    var real = {}; (r.byEvent || []).forEach(function (e) { var k = normKey(e.partida); real[k] = r2((real[k] || 0) + (Number(e.total) || 0)); });
+    var list = [];
+    P.items.forEach(function (it) { var pv = Number(it.previsto) || 0, k = normKey(it.partida), rv = real[k] != null ? real[k] : (Number(it.real) || 0); if (pv > 0 && rv / pv >= 0.8) list.push({ t: it.partida, s: fmt(rv) + ' € de ' + fmt(pv) + ' € (' + Math.round(rv / pv * 100) + ' %)', amount: rv > pv ? r2(rv - pv) : null, over: rv > pv + 0.004, pc: rv / pv }); });
+    list.sort(function (a, b) { return b.pc - a.pc; });
+    var over = list.filter(function (x) { return x.over; }).length;
+    list.forEach(function (x) { if (x.over) x.s += ' · se ha pasado'; });
+    return { k: 'presupuesto', title: 'Desviaciones del presupuesto', st: over ? 'bad' : (list.length ? 'warn' : 'ok'), n: list.length, list: list,
+      sub: list.length ? (over ? plural(over, 'partida pasada', 'partidas pasadas') + (list.length > over ? ' · ' : '') : '') + (list.length > over ? plural(list.length - over, 'partida al 80 % o más', 'partidas al 80 % o más') : '') : 'ninguna partida pasa del 80 %' };
   }
   /** Presupuesto por partida (v42): cuánto se ha consumido de cada partida. Real = gasto sin IVA recuperable (byEvent, al momento); previsto = hoja «Presupuesto». */
   function panBudget() {
@@ -1631,7 +1667,13 @@
       var pres = { ok: true, items: bud.map(function (b) { return { partida: b[0], previsto: b[1], real: be[b[0]] ? be[b[0]].total : 0, dates: '', closing: '' }; }), totalPrevisto: bud.reduce(function (a, b) { return a + b[1]; }, 0) };
       /* demo: window.__mockOld = true simula el servidor antiguo (sin version ni novedades v38); window.__mockSync = true, volcado pendiente. El refresco con fresh:true tarda 600 ms, como una red real. */
       var old = !!window.__mockOld || /[?&]old=1/.test(location.search), syncP = !!window.__mockSync || /[?&]sync=1/.test(location.search); /* también ?mock=1&old=1 y ?mock=1&sync=1 */
-      var rep38 = old ? {} : { version: 41, deadlines: [{ date: dls, title: 'IVA e IRPF del 4T de 2026', days: 12, note: 'Excel «IVA 2026 (con T4)»' }, { date: '2027-01-30', title: 'Modelo 303 del 4T de 2026 y 390', days: 30 }, { date: '2027-02-28', title: 'Modelo 347 de 2026', days: 59 }], inbox: { pending: mock.bj ? mock.bj.items.filter(function (x) { return x.status === 'Pendiente'; }).length : 4 }, reminderEmail: 'tesoreria@ejemplo.es', backupCc: mock.backupCc || '', syncPending: syncP, configSource: 'hoja', presupuesto: pres };
+      var rep38 = old ? {} : { version: 43, cuadre: { ok: true, lastDate: '2026-12-10', items: [
+        { k: 'extracto', title: 'Extracto del banco', st: 'ok', sub: 'último movimiento hace 5 días (2026-12-10) · saldo 12345 €', n: 0, list: [] },
+        { k: 'banco', title: 'Movimientos del banco sin cruzar', st: 'warn', n: 2, sub: '2 por confirmar · entradas 99 € · salidas 15,06 €', list: [{ t: 'ABONO DE EJEMPLO', s: '2026-12-08', amount: 99 }, { t: 'PAGO CON TARJETA DE EJEMPLO', s: '2026-12-01 · Falta la factura', amount: -15.06 }] },
+        { k: 'emitidas', title: 'Facturas emitidas sin cobrar', st: 'ok', n: 0, sub: 'todas cobradas', list: [] },
+        { k: 'atrasados', title: 'Cobros atrasados de 2026', st: 'warn', n: 2, sub: '2 pendientes de cobrar', list: [{ t: 'Cliente de ejemplo A', s: 'se esperaba en 2026-12', amount: 1000 }, { t: 'Cliente de ejemplo B', s: 'se esperaba en 2026-12', amount: 2000 }] },
+        { k: 'patrocinadores', title: 'Patrocinadores con cobro vencido', st: 'ok', n: 0, sub: 'al día · próximo: Patrocinador de ejemplo, 5000 € en 2027-01', list: [] },
+        { k: 'salidas', title: 'Pagos sin salida en el banco', st: 'bad', n: 1, sub: '1 pago registrado que no aparece en el extracto', list: [{ t: 'Transferencia de ejemplo', s: 'Liquidación · 2026-11-02', amount: 300 }] }] }, deadlines: [{ date: dls, title: 'IVA e IRPF del 4T de 2026', days: 12, note: 'Excel «IVA 2026 (con T4)»' }, { date: '2027-01-30', title: 'Modelo 303 del 4T de 2026 y 390', days: 30 }, { date: '2027-02-28', title: 'Modelo 347 de 2026', days: 59 }], inbox: { pending: mock.bj ? mock.bj.items.filter(function (x) { return x.status === 'Pendiente'; }).length : 4 }, reminderEmail: 'tesoreria@ejemplo.es', backupCc: mock.backupCc || '', syncPending: syncP, configSource: 'hoja', presupuesto: pres };
       var wrap = function (o) { return b.fresh ? new Promise(function (res) { setTimeout(function () { res(Object.assign({ ok: true }, o)); }, 600); }) : ok(o); };
       return wrap(Object.assign(rep38, { generated: stamp(), cached: !b.fresh,
         byEvent: Object.keys(be).map(function (k) { return be[k]; }),
