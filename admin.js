@@ -4,7 +4,7 @@
   'use strict';
   var CFG = window.CONFIG || {}, MOCK = /[?&]mock=1/.test(location.search);
   var $ = function (id) { return document.getElementById(id); };
-  var state = { key: '', rep: null, tab: 'rev', idle: null, idleWarn: null, hist: null, hshown: 50, fopen: {}, rf: null, hf: null, fixFrom: null, ctlMsg: '',
+  var state = { key: '', rep: null, tab: 'pan', sinfo: null, lgEmail: '', idle: null, idleWarn: null, hist: null, hshown: 50, fopen: {}, rf: null, hf: null, fixFrom: null, ctlMsg: '',
     /* escritorio: sel = ids marcados en la tabla, hsort = orden del histórico, frow = fila enfocada, wide = pantalla ≥ 1100 px, refreshing = refresco en segundo plano, defer = pestañas con re-render pospuesto (el usuario está escribiendo), viewer = justificante abierto */
     sel: {}, hsort: { k: 'date', d: -1 }, frow: '', wide: false, refreshing: false, again: false, defer: {}, chartsAll: false, viewer: null };
   state.rf = newF(); state.hf = newF();
@@ -17,7 +17,9 @@
   var ICO_DOC = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M6 2h8l5 5v15H6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 2v5h5M9 13h6M9 17h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
   var QUARTERS = ['2026-T4', '2027-T1', '2027-T2', '2027-T3', '2027-T4', '2028-T1'];
   var IDLE_MS = 20 * 60 * 1000, IDLE_WARN_MS = IDLE_MS - 60 * 1000;
-  var KEY_GONE = 'La clave de administración ya no es válida: vuelve a entrar';
+  var KEY_GONE = 'La sesión ha caducado o se ha cerrado: vuelve a entrar';
+  /** Errores del servidor que significan «ya no tienes acceso con lo que traes»: sesión caducada o clave mala. */
+  function authErr(e) { return e === 'Sesión caducada' || e === 'Clave incorrecta' || e === 'Clave de administración incorrecta'; }
 
   /** Escapa texto para meterlo en HTML o dentro de atributos (value="...", data-*="..."). */
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -67,7 +69,7 @@
   /* ---------- API ---------- */
   function api(body) {
     if (MOCK) return mockApi(body);
-    body.adminKey = state.key;
+    if (state.key && !body.adminSession) body.adminSession = state.key; /* v41: testigo de sesión; la clave nunca se guarda ni se envía con cada petición */
     if (CFG.env) body.env = CFG.env;
     /* Fallo de red -> «Sin conexión» (offline:true). Respuesta que no es JSON o con código de error -> «El servidor ha respondido con un error (código N)». */
     var srvFail = function (status) { return { ok: false, error: 'El servidor ha respondido con un error (código ' + (status || '?') + ')' }; };
@@ -97,10 +99,12 @@
   /** keepRemembered = cierre por inactividad: se conserva la clave «recordada en este dispositivo» (localStorage); solo se olvida la de la sesión. */
   function logout(msg, keepRemembered) {
     clearTimeout(state.idle); clearTimeout(state.idleWarn);
+    if (state.key && !keepRemembered && !MOCK) api({ action: 'adminLogout', adminSession: state.key }); /* el servidor borra la sesión */
+    state.sinfo = null; try { sessionStorage.removeItem('ga.si'); if (!keepRemembered) localStorage.removeItem('ga.si'); } catch (e) {}
     state.key = ''; state.rep = null; state.hist = null; state.bj = null; state.rf = newF(); state.hf = newF(); state.sel = {}; state.frow = ''; state.defer = {}; closeFix(); closeViewer();
-    try { sessionStorage.removeItem('ga.k'); if (!keepRemembered) localStorage.removeItem('ga.k'); } catch (e) {}
+    try { sessionStorage.removeItem('ga.s'); if (!keepRemembered) localStorage.removeItem('ga.s'); } catch (e) {}
     var aik = $('aiKey'); if (aik) aik.value = '';
-    $('appView').hidden = true; $('tabs').hidden = true; $('logout').hidden = true; $('loginView').hidden = false; $('key').value = ''; paintDataState();
+    $('appView').hidden = true; $('tabs').hidden = true; $('logout').hidden = true; $('loginView').hidden = false; $('key').value = ''; $('lgCode').value = ''; lgStep(false); paintDataState();
     if (msg) { $('loginError').textContent = msg; $('loginError').hidden = false; }
   }
   /** El servidor dice «Clave incorrecta» con una clave que antes valía: se olvida y se vuelve al acceso con el motivo. */
@@ -114,14 +118,13 @@
       busy(false);
       if (!res || !res.ok) {
         state.key = '';
-        var err = (res && res.error) || 'Clave incorrecta', m;
-        if (!silent) m = err;
-        else if (res && res.offline) m = 'Sin conexión: la clave guardada se mantiene.';
-        else if (err === 'Clave incorrecta') { try { sessionStorage.removeItem('ga.k'); localStorage.removeItem('ga.k'); } catch (e) {} m = 'La clave guardada ya no es válida: vuelve a entrar.'; }
-        else m = 'No se pudo entrar con la clave guardada: ' + err;
+        var err = (res && res.error) || 'Sesión caducada', m;
+        if (res && res.offline) m = 'Sin conexión: la sesión se mantiene. Inténtalo de nuevo.';
+        else if (authErr(err)) { try { sessionStorage.removeItem('ga.s'); localStorage.removeItem('ga.s'); sessionStorage.removeItem('ga.si'); localStorage.removeItem('ga.si'); } catch (e) {} m = silent ? 'La sesión ha caducado: vuelve a entrar.' : KEY_GONE; }
+        else m = 'No se pudo entrar: ' + err;
         $('loginError').textContent = m; $('loginError').hidden = false; return false;
       }
-      try { (remember ? localStorage : sessionStorage).setItem('ga.k', k); } catch (e) {}
+      try { (remember ? localStorage : sessionStorage).setItem('ga.s', k); } catch (e) {}
       state.rep = res; $('loginView').hidden = true; $('appView').hidden = false; $('tabs').hidden = false; $('logout').hidden = false; $('loginError').hidden = true;
       touch(); renderAll(); paintDataState(); return true;
     });
@@ -140,14 +143,14 @@
       state.refreshing = false;
       if (!state.key) return;
       if (res && res.ok) { state.rep = res; if (state.tab !== 'his') state.hist = null; renderSmart(); }
-      else if (res && res.error === 'Clave incorrecta') srvErr(res);
+      else if (res && authErr(res.error)) srvErr(res);
       paintDataState();
       if (state.again) { state.again = false; refreshBg(); }
     });
   }
   /** ¿Hay un campo de texto con el foco dentro de la pestaña? (entonces no se vuelve a dibujar: se perdería lo escrito). */
   function editingIn(tabId) { var a = document.activeElement, box = $(tabId); return !!(a && box && box.contains(a) && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && ['checkbox', 'radio', 'button', 'file'].indexOf(a.type) < 0))); }
-  var RENDER = { bj: function () { renderBj(); }, rev: function () { renderRev(); }, liq: function () { if (!state.wide) renderLiq(); }, imp: renderImp, mas: renderMas };
+  var RENDER = { pan: function () { renderPan(); }, bj: function () { renderBj(); }, rev: function () { renderRev(); }, liq: function () { if (!state.wide) renderLiq(); }, imp: renderImp, mas: renderMas };
   /** Vuelve a dibujar todo salvo las pestañas donde el usuario está escribiendo: esas se posponen hasta que el campo pierda el foco o se cambie de pestaña. */
   function renderSmart() {
     Object.keys(RENDER).forEach(function (t) { if (editingIn('tab-' + t)) state.defer[t] = true; else { state.defer[t] = false; RENDER[t](); } });
@@ -170,7 +173,7 @@
     /* En pantalla ancha la liquidación vive en la columna derecha de Revisar. */
     if (t === 'liq' && state.wide) { selectTab('rev'); var rr = $('revRight'); if (rr) rr.scrollIntoView({ block: 'start' }); return; }
     flushDeferred(true);
-    state.tab = t; ['rev', 'bj', 'liq', 'his', 'imp', 'mas'].forEach(function (x) { $('tab-' + x).hidden = x !== t; });
+    state.tab = t; ['pan', 'rev', 'bj', 'liq', 'his', 'imp', 'mas'].forEach(function (x) { $('tab-' + x).hidden = x !== t; });
     Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) { b.classList.toggle('active', b.dataset.tab === t); });
     var at = document.querySelector('.tab.active'); if (at && at.scrollIntoView) try { at.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
     window.scrollTo(0, 0); touch();
@@ -249,7 +252,7 @@
           + '<div class="acts">' + fileLinks(fl) + '<button class="abtn go" data-act="ap" type="button">Aprobar ya resuelto</button><button class="abtn link" data-act="fix" type="button">Corregir</button></div></div>';
       });
     }
-    if (state.wide) center += '<p class="muted small keys">Atajos: 1-5 pestañas · ↑↓ fila · A aprobar · I incidencia · C corregir · Espacio marcar · Enter justificante · Esc cerrar</p>';
+    if (state.wide) center += '<p class="muted small keys">Atajos: 1-6 pestañas · ↑↓ fila · A aprobar · I incidencia · C corregir · Espacio marcar · Enter justificante · Esc cerrar</p>';
     $('tab-rev').innerHTML = '<div class="revgrid"><div id="revLeft">' + left + '</div><div id="revMain">' + center + '</div><aside id="revRight"' + (state.wide ? '' : ' hidden') + '></aside></div>';
     bindTiles(); drawCharts();
     var chd = $('tab-rev').querySelector('details.charts'); if (chd) chd.addEventListener('toggle', function () { state.fopen.ch = chd.open; });
@@ -289,6 +292,53 @@
     var ai = r.ai; /* la IA es opcional: sin clave no se dice nada */
     if (ai && ai.hasKey && ai.enabled && Number(ai.dailyMax) > 0 && Number(ai.usedToday) >= 0.8 * Number(ai.dailyMax)) h += '<div class="note warn">Hoy llevas ' + esc(Number(ai.usedToday)) + ' de ' + esc(Number(ai.dailyMax)) + ' lecturas automáticas</div>';
     return h ? '<div style="margin-bottom:8px">' + h + '</div>' : '';
+  }
+
+  /* ---------- pestaña Panel (v41) ---------- */
+  function curQuarter() { var d = today(), y = Number(d.slice(0, 4)), m = Number(d.slice(5, 7)); return y < 2027 ? '2027-T1' : y + '-T' + (Math.floor((m - 1) / 3) + 1); }
+  function kpi(go, v, l, sub, st, bar) {
+    var tag = go ? 'button' : 'div';
+    return '<' + tag + (go ? ' type="button" data-go="' + go + '"' : '') + ' class="kpi k-' + (st || 'brand') + '"><span class="v">' + esc(v) + '</span><span class="l">' + esc(l) + '</span>' + (sub ? '<span class="s">' + esc(sub) + '</span>' : '')
+      + (bar != null ? '<span class="kbar" aria-hidden="true"><i style="width:' + Math.max(0, Math.min(100, bar)) + '%"></i></span>' : '') + '</' + tag + '>';
+  }
+  function renderPan() {
+    var r = state.rep; if (!r) return;
+    var q = r.ivaByQuarter || [], gasto = q.reduce(function (a, x) { return a + (Number(x.total) || 0); }, 0), docs = q.reduce(function (a, x) { return a + (Number(x.docs) || 0); }, 0);
+    var pr = r.presupuesto || {}, prev = Number(pr.totalPrevisto) || 0, real = (pr.items || []).reduce(function (a, x) { return a + (Number(x.real) || 0); }, 0);
+    var pend = 0, ready = 0, people = 0, inc = 0;
+    (r.pending || []).forEach(function (p) { pend += Number(p.total) || 0; var v = readyOf(p); if (v > 0) { ready += v; people++; } p.items.forEach(function (i) { if (i.review === 'Incidencia') inc++; }); });
+    var rev = (r.porRevisar || []).length, revTot = (r.porRevisar || []).reduce(function (a, x) { return a + (Number(x.amount) || 0); }, 0);
+    var imps = r.impuestos || [], emN = imps.reduce(function (a, x) { return a + (Number(x.facturasEmitidas) || 0); }, 0), emTot = imps.reduce(function (a, x) { return a + (Number(x.baseRep) || 0) + (Number(x.ivaRep) || 0); }, 0); /* de los trimestres: la lista «emitidas» solo trae las 30 últimas */
+    var cq = curQuarter(), t = (r.impuestos || []).filter(function (x) { return x.quarter === cq; })[0];
+    var bj = r.inbox && typeof r.inbox.pending === 'number' ? r.inbox.pending : null, ai = r.ai || {};
+    var c = r.control || {}, h = c.health || c, miss = Array.isArray(h.missing) ? h.missing.length : (Number(h.missing) || 0), known = !!(c.backup || c.at), good = known && miss === 0 && /^OK/.test(String(c.backup || ''));
+    var k = [];
+    k.push(kpi('his', fmt(gasto) + ' €', 'Gastado en la temporada', plural(docs, 'gasto', 'gastos') + ' registrados', 'brand'));
+    if (pr.ok && prev > 0) { var pc = Math.round(real / prev * 100); k.push(kpi('', pc + ' %', 'Presupuesto consumido', fmt(real) + ' € de ' + fmt(prev) + ' € (sin IVA)', pc > 100 ? 'bad' : (pc > 85 ? 'warn' : 'ok'), pc)); }
+    k.push(kpi(rev ? 'rev' : '', String(rev), 'Por revisar', rev ? fmt(revTot) + ' €' : 'todo revisado', rev ? 'warn' : 'ok'));
+    if (inc) k.push(kpi('rev', String(inc), 'Con incidencia', 'gastos a corregir', 'bad'));
+    k.push(kpi('liq', fmt(pend) + ' €', 'Pendiente de liquidar', ready > 0 ? fmt(ready) + ' € listos · ' + plural(people, 'persona', 'personas') : 'nada listo todavía', ready > 0 ? 'ok' : 'brand'));
+    if (bj != null) k.push(kpi('bj', String(bj), 'Documentos en la bandeja', bj ? 'pendientes de registrar o descartar' : 'bandeja vacía', bj ? 'warn' : 'ok'));
+    if (t) {
+      var pay = Number(t.ivaToPay) || 0, carry = Number(t.carryOut) || 0;
+      k.push(kpi('imp', fmt(pay > 0 ? pay : carry) + ' €', 'IVA ' + cq + (pay > 0 ? ' a ingresar' : ' a compensar'), 'repercutido ' + fmt(t.ivaRep) + ' € · soportado ' + fmt(t.ivaSop) + ' €' + (t.closed ? ' · cerrado' : ''), pay > 0 ? 'warn' : 'ok'));
+      k.push(kpi('imp', fmt(t.irpf) + ' €', 'IRPF retenido ' + cq, 'modelo 111' + (Number(t.irpfPending) > 0 ? ' · pendiente ' + fmt(t.irpfPending) + ' €' : ''), Number(t.irpfPending) > 0 ? 'warn' : 'brand'));
+    }
+    k.push(kpi('imp', fmt(emTot) + ' €', 'Facturas emitidas', plural(emN, 'factura', 'facturas') + ' (con IVA)', 'brand'));
+    if (ai.hasKey) k.push(kpi('', String(Number(ai.usedToday) || 0) + ' / ' + (Number(ai.dailyMax) || 0), 'Lecturas con IA hoy', ai.enabled ? 'tope diario' : 'desactivada', ai.enabled ? (Number(ai.usedToday) >= 0.8 * Number(ai.dailyMax) ? 'warn' : 'ok') : 'brand'));
+    k.push(kpi('mas', known ? (good ? 'Correcto' : 'Revisar') : 'Sin datos', 'Copia y control diario', c.at ? 'último: ' + dmy(c.at, true) : '', known ? (good ? 'ok' : 'bad') : 'brand'));
+    var dl = Array.isArray(r.deadlines) && r.deadlines.length ? r.deadlines : (r.nextDeadline && r.nextDeadline.title ? [r.nextDeadline] : []);
+    var plz = dl.length ? dl.map(function (d) { var n = Number(d.days), st = n <= 7 ? 'bad' : (n <= 20 ? 'warn' : 'ok'); return '<div class="plz p-' + st + '"><b>' + esc(dmy(d.date)) + '</b><div><div>' + esc(d.title) + '</div><div class="d">' + esc(daysText(n)) + (d.note ? ' · ' + esc(d.note) : '') + '</div></div></div>'; }).join('') : '<p class="muted">Sin plazos próximos.</p>';
+    var acts = [['rev', 'Revisar gastos' + (rev ? ' (' + rev + ')' : '')], ['bj', 'Bandeja de documentos' + (bj ? ' (' + bj + ')' : '')], ['liq', 'Liquidar a corredores'], ['imp', 'Impuestos y facturas emitidas'], ['his', 'Histórico'], ['mas', 'Copias y ajustes']]
+      .filter(function (a) { return a[0] !== 'bj' || bj != null; });
+    var si = state.sinfo;
+    $('tab-pan').innerHTML = '<div class="pan">'
+      + (si && si.email ? '<p class="muted small" style="margin:0 0 10px">Has entrado como ' + esc(si.email) + (si.expires ? ' · la sesión caduca el ' + esc(dmy(si.expires, true)) : '') + '</p>' : '')
+      + '<div class="kpis">' + k.join('') + '</div>'
+      + '<div class="pgrid"><div class="card"><h2>Próximos plazos</h2>' + plz + '</div>'
+      + '<div class="card"><h2>Acciones rápidas</h2><div class="qacts">' + acts.map(function (a) { return '<button class="btn" type="button" data-go="' + a[0] + '">' + esc(a[1]) + '</button>'; }).join('') + '</div>'
+      + (warnHtml() ? '<h2 style="margin-top:14px">Avisos</h2>' + warnHtml() : '') + '</div></div></div>';
+    Array.prototype.forEach.call($('tab-pan').querySelectorAll('[data-go]'), function (b) { b.addEventListener('click', function () { selectTab(b.dataset.go); }); });
   }
 
   /* ---------- gráficos (SVG a mano) ---------- */
@@ -532,7 +582,7 @@
     if (thLoading[did]) return thLoading[did];
     thLoading[did] = api({ action: 'adminThumb', url: url }).then(function (res) {
       delete thLoading[did];
-      if (res && res.error === 'Clave incorrecta') { srvErr(res); return null; }
+      if (res && authErr(res.error)) { srvErr(res); return null; }
       var data = res && res.ok && /^data:image\/[a-z+.-]+;base64,[A-Za-z0-9+/=]+$/.test(String(res.data || '')) ? res.data : 'fail';
       if (res && res.name) THNAME[did] = String(res.name);
       thStore(did, data); thPaint(did, data); return data;
@@ -877,7 +927,7 @@
   /** Texto de error del servidor. «Clave incorrecta» en una sesión abierta = la clave ya no vale: se cierra la sesión y se avisa en el acceso. */
   function srvErr(res, def) {
     var e = res && res.error;
-    if (e === 'Clave incorrecta') { keyGone(); return KEY_GONE; }
+    if (authErr(e)) { keyGone(); return KEY_GONE; }
     if (/^Acción desconocida/.test(String(e || ''))) return 'Esta función aún no está en el servidor (falta desplegar la versión nueva).';
     return e || def;
   }
@@ -1293,7 +1343,21 @@
     if (res && res.alert) s += ' · Aviso: ' + res.alert;
     return s;
   }
-  function renderMas() {
+  /** v41: en «Más», con qué se ha entrado y botón para cerrar la sesión en todos los dispositivos. */
+  function masAccess() {
+    var si = state.sinfo || {}, box = document.createElement('div');
+    box.innerHTML = '<div class="sec"><span>Acceso</span></div><div class="card"><p style="margin:0 0 6px">' + (si.email ? 'Has entrado como <b>' + esc(si.email) + '</b>' + (si.via === 'clave' ? ' (clave de emergencia)' : ' (código por correo)') : 'Sesión abierta') + (si.expires ? '. La sesión caduca el ' + esc(dmy(si.expires, true)) + '.' : '.') + '</p>'
+      + '<p class="muted small" style="margin:0 0 10px">Se entra con el correo y un código de 6 cifras que caduca en 10 minutos. La clave de emergencia solo sirve si el correo falla, y cada uso se avisa por correo.</p>'
+      + '<button id="logoutAll" class="btn" type="button">Cerrar la sesión en todos los dispositivos</button></div>';
+    $('tab-mas').appendChild(box);
+    $('logoutAll').addEventListener('click', function () {
+      if (!confirm('¿Cerrar la sesión en todos los dispositivos (también en este)? Habrá que volver a entrar con el código.')) return;
+      busy(true, 'Cerrando sesiones…');
+      api({ action: 'adminLogoutAll' }).then(function (res) { busy(false); if (res && res.ok) { state.key = ''; logout(res.message || 'Sesiones cerradas.'); } else toast(srvErr(res, 'No se pudieron cerrar')); });
+    });
+  }
+  function renderMas() { renderMas0(); masAccess(); }
+  function renderMas0() {
     var r = state.rep, c = r.control || {}, team = r.team || [], h = c.health || c;
     var miss = Array.isArray(h.missing) ? h.missing.length : (Number(h.missing) || 0), known = !!(c.backup || c.at);
     var good = known && miss === 0 && /^OK/.test(String(c.backup || ''));
@@ -1382,7 +1446,7 @@
       });
     });
   }
-  function renderAll() { state.frow = ''; renderRev(); if (!state.wide) renderLiq(); else $('tab-liq').innerHTML = '<p class="empty">En pantalla ancha, la liquidación está en la columna derecha de Revisar.</p>'; renderImp(); renderMas(); if (state.tab !== 'bj') state.bj = null; paintBjTab(); if (state.tab === 'bj') renderBj(); if (state.tab === 'his') loadHist(); }
+  function renderAll() { state.frow = ''; renderPan(); renderRev(); if (!state.wide) renderLiq(); else $('tab-liq').innerHTML = '<p class="empty">En pantalla ancha, la liquidación está en la columna derecha de Revisar.</p>'; renderImp(); renderMas(); if (state.tab !== 'bj') state.bj = null; paintBjTab(); if (state.tab === 'bj') renderBj(); if (state.tab === 'his') loadHist(); }
 
   /* ---------- teclado (solo escritorio) ---------- */
   function isTyping(t) { return !!(t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || (t.tagName === 'INPUT' && ['checkbox', 'radio', 'button', 'file', 'range'].indexOf(t.type) < 0))); }
@@ -1405,7 +1469,7 @@
     }
     if (!state.wide || e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
     var k = e.key, tgt = e.target, onCtl = !!(tgt && ['BUTTON', 'A', 'SUMMARY', 'TH', 'INPUT'].indexOf(tgt.tagName) >= 0); /* en un control, Espacio/Enter son suyos */
-    if (/^[1-5]$/.test(k)) { e.preventDefault(); selectTab(['rev', 'liq', 'his', 'imp', 'mas'][Number(k) - 1]); return; }
+    if (/^[1-6]$/.test(k)) { e.preventDefault(); selectTab(['pan', 'rev', 'liq', 'his', 'imp', 'mas'][Number(k) - 1]); return; }
     if (k === '/') { e.preventDefault(); focusSearch(); return; }
     if (state.tab !== 'rev') return;
     var rows = Array.prototype.slice.call(document.querySelectorAll('#rfList tr.trow')); if (!rows.length) return;
@@ -1487,6 +1551,11 @@
         rows.push(R(nid, d.person, d.date, e ? e.label : '', d.concept, d.supplier, Number(d.amount), d.person === 'Tarjeta empresa' ? 'No aplica' : 'Pendiente', '', { docType: d.docType, docNumber: d.docNumber, nif: d.nif, inClub: d.inClub, origin: 'Bandeja (' + rg.origin + ')', files: rg.url }));
         rg.status = 'Registrado'; rg.expense = nid; rg.resolved = stamp(); return ok({ id: nid }); }
     }
+    if (b.action === 'adminCodeRequest') return ok({ message: 'Si ese correo tiene acceso, te llegará un código en unos segundos (demo: 123456).' });
+    if (b.action === 'adminCodeLogin') return b.code === '123456' ? ok({ session: 'demo', email: b.email, via: 'codigo', expires: '2026-12-31 20:00', remember: !!b.remember }) : bad('Código incorrecto. Te quedan 4 intentos.');
+    if (b.action === 'adminKeyLogin') return ok({ session: 'demo', email: 'clave de emergencia', via: 'clave', expires: '2026-12-31 20:00' });
+    if (b.action === 'adminLogout') return ok({});
+    if (b.action === 'adminLogoutAll') return ok({ closed: 1, message: 'Cerradas 1 sesiones. Hay que volver a entrar en todos los dispositivos.' });
     if (b.action === 'adminReport') {
       var pend = {}, dl = new Date(Date.now() + 12 * 86400000), dls = new Date(dl.getTime() - dl.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
       rows.filter(function (i) { return i.status === 'Pendiente'; }).forEach(function (i) { var p = pend[i.person] = pend[i.person] || { person: i.person, total: 0, count: 0, items: [] }; p.items.push(Object.assign({}, i)); p.total += i.net; p.count++; });
@@ -1505,7 +1574,7 @@
       var pres = { ok: true, items: bud.map(function (b) { return { partida: b[0], previsto: b[1], real: be[b[0]] ? be[b[0]].total : 0, dates: '', closing: '' }; }), totalPrevisto: bud.reduce(function (a, b) { return a + b[1]; }, 0) };
       /* demo: window.__mockOld = true simula el servidor antiguo (sin version ni novedades v38); window.__mockSync = true, volcado pendiente. El refresco con fresh:true tarda 600 ms, como una red real. */
       var old = !!window.__mockOld || /[?&]old=1/.test(location.search), syncP = !!window.__mockSync || /[?&]sync=1/.test(location.search); /* también ?mock=1&old=1 y ?mock=1&sync=1 */
-      var rep38 = old ? {} : { version: 40, inbox: { pending: mock.bj ? mock.bj.items.filter(function (x) { return x.status === 'Pendiente'; }).length : 4 }, reminderEmail: 'tesoreria@ejemplo.es', backupCc: mock.backupCc || '', syncPending: syncP, configSource: 'hoja', presupuesto: pres };
+      var rep38 = old ? {} : { version: 41, deadlines: [{ date: dls, title: 'IVA e IRPF del 4T de 2026', days: 12, note: 'Excel «IVA 2026 (con T4)»' }, { date: '2027-01-30', title: 'Modelo 303 del 4T de 2026 y 390', days: 30 }, { date: '2027-02-28', title: 'Modelo 347 de 2026', days: 59 }], inbox: { pending: mock.bj ? mock.bj.items.filter(function (x) { return x.status === 'Pendiente'; }).length : 4 }, reminderEmail: 'tesoreria@ejemplo.es', backupCc: mock.backupCc || '', syncPending: syncP, configSource: 'hoja', presupuesto: pres };
       var wrap = function (o) { return b.fresh ? new Promise(function (res) { setTimeout(function () { res(Object.assign({ ok: true }, o)); }, 600); }) : ok(o); };
       return wrap(Object.assign(rep38, { generated: stamp(), cached: !b.fresh,
         byEvent: Object.keys(be).map(function (k) { return be[k]; }),
@@ -1631,10 +1700,59 @@
   }
 
   /* ---------- arranque ---------- */
-  $('loginBtn').addEventListener('click', function () { var k = $('key').value.trim(); if (!k) { $('loginError').textContent = 'Escribe la clave.'; $('loginError').hidden = false; return; } login(k, $('remember').checked, false); });
-  $('key').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('loginBtn').click(); });
+  /* v41: acceso con correo + código; la clave solo como emergencia */
+  function lgErr(m) { $('loginError').textContent = m; $('loginError').hidden = !m; }
+  function lgStep(code) { $('lgEmailBox').hidden = !!code; $('lgCodeBox').hidden = !code; if (code) setTimeout(function () { $('lgCode').focus(); }, 50); }
+  function startSession(res, remember) {
+    state.sinfo = { email: res.email, via: res.via, expires: res.expires, remember: !!remember };
+    try { (remember ? localStorage : sessionStorage).setItem('ga.si', JSON.stringify(state.sinfo)); } catch (e) {}
+    return login(res.session, remember, false);
+  }
+  function sendCode() {
+    var em = $('lgEmail').value.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { lgErr('Escribe tu correo.'); return; }
+    lgErr(''); busy(true, 'Enviando el código…');
+    api({ action: 'adminCodeRequest', email: em }).then(function (res) {
+      busy(false);
+      if (!res || !res.ok) { lgErr(srvErr(res, 'No se pudo enviar el código')); return; }
+      state.lgEmail = em; try { localStorage.setItem('ga.em', em); } catch (e) {}
+      $('lgSent').textContent = res.message || 'Te hemos enviado un código.'; lgStep(true);
+    });
+  }
+  function codeLogin() {
+    var c = $('lgCode').value.replace(/\D/g, '');
+    if (c.length !== 6) { lgErr('El código tiene 6 cifras.'); return; }
+    lgErr(''); busy(true, 'Comprobando…');
+    var rem = $('remember').checked;
+    api({ action: 'adminCodeLogin', email: state.lgEmail, code: c, remember: rem }).then(function (res) {
+      busy(false);
+      if (!res || !res.ok) { lgErr((res && res.error) || 'No se pudo entrar'); $('lgCode').select(); return; }
+      startSession(res, rem);
+    });
+  }
+  function keyLogin() {
+    var k = $('key').value.trim(); if (!k) { lgErr('Escribe la clave de emergencia.'); return; }
+    lgErr(''); busy(true, 'Comprobando…');
+    api({ action: 'adminKeyLogin', key: k }).then(function (res) {
+      busy(false); $('key').value = '';
+      if (!res || !res.ok) { lgErr((res && res.error) || 'No se pudo entrar'); return; }
+      startSession(res, false);
+    });
+  }
+  $('lgSend').addEventListener('click', sendCode);
+  $('lgEmail').addEventListener('keydown', function (e) { if (e.key === 'Enter') sendCode(); });
+  $('loginBtn').addEventListener('click', codeLogin);
+  $('lgCode').addEventListener('input', function () { var v = $('lgCode').value.replace(/\D/g, '').slice(0, 6); if (v !== $('lgCode').value) $('lgCode').value = v; if (v.length === 6) codeLogin(); });
+  $('lgCode').addEventListener('keydown', function (e) { if (e.key === 'Enter') codeLogin(); });
+  $('lgResend').addEventListener('click', function () { $('lgEmail').value = state.lgEmail; sendCode(); });
+  $('lgChange').addEventListener('click', function () { lgErr(''); $('lgCode').value = ''; lgStep(false); $('lgEmail').focus(); });
+  $('keyBtn').addEventListener('click', keyLogin);
+  $('key').addEventListener('keydown', function (e) { if (e.key === 'Enter') keyLogin(); });
+  try { $('lgEmail').value = localStorage.getItem('ga.em') || ''; } catch (e) {}
   $('logout').addEventListener('click', function () { logout(''); });
   Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) { b.addEventListener('click', function () { selectTab(b.dataset.tab); }); });
-  var saved = ''; try { saved = sessionStorage.getItem('ga.k') || localStorage.getItem('ga.k') || ''; } catch (e) {}
-  if (MOCK) login('demo', false, true); else if (saved) login(saved, !!(function () { try { return localStorage.getItem('ga.k'); } catch (e) { return ''; } })(), true);
+  /* Las claves que guardaban las versiones anteriores se borran: ahora solo se guarda un testigo de sesión que caduca. */
+  try { sessionStorage.removeItem('ga.k'); localStorage.removeItem('ga.k'); } catch (e) {}
+  var saved = '', savedLocal = false; try { saved = sessionStorage.getItem('ga.s') || ''; if (!saved) { saved = localStorage.getItem('ga.s') || ''; savedLocal = !!saved; } state.sinfo = JSON.parse(sessionStorage.getItem('ga.si') || localStorage.getItem('ga.si') || 'null'); } catch (e) {}
+  if (MOCK) { state.sinfo = { email: 'demo@ejemplo.es', via: 'codigo', expires: '' }; login('demo', false, true); } else if (saved) login(saved, savedLocal, true);
 })();

@@ -21,7 +21,7 @@ h1{margin:0 0 6px;font-size:22px}
 .stitle{margin:0;flex:1 1 auto;min-width:0}
 label{margin:14px 0 6px}
 .sub{display:block;color:var(--muted);font-size:13px;margin:0 0 6px}
-input[type=text],input[type=password],input[type=date],select,textarea{
+input[type=text],input[type=password],input[type=email],input[type=date],select,textarea{
   width:100%;min-height:52px;padding:12px 14px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);color:var(--text);font:inherit;font-size:16px;appearance:none;-webkit-appearance:none}
 textarea{min-height:76px;resize:vertical}
 select{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='9' viewBox='0 0 14 9'><path d='M1 1l6 6 6-6' fill='none' stroke='%238DBBC2' stroke-width='2' stroke-linecap='round'/></svg>");background-repeat:no-repeat;background-position:right 14px center;padding-right:38px}
