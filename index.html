@@ -36,12 +36,34 @@
     <section id="loginView" class="view">
       <div class="card">
         <h1>Acceso del equipo</h1>
-        <p class="muted">Plataforma interna para subir facturas y tickets de la temporada.</p>
-        <label for="password">Clave de acceso</label>
-        <input id="password" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="••••••••">
-        <label class="check"><input id="remember" type="checkbox" checked> Mantener la sesión en este móvil</label>
-        <p id="loginError" class="error" hidden></p>
-        <button id="loginBtn" class="btn primary" type="button">Entrar</button>
+        <p class="muted">Plataforma interna para subir facturas y tickets de la temporada. Entra con tu correo y tu PIN personal.</p>
+        <div id="teamLoginBox">
+          <label for="teamEmail">Tu correo</label>
+          <input id="teamEmail" type="email" inputmode="email" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="nombre@correo.com">
+          <div id="teamPinRow">
+            <label for="teamPin">Tu PIN</label>
+            <input id="teamPin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" placeholder="6 cifras">
+          </div>
+          <div id="resetBox" hidden>
+            <p id="resetInfo" class="note"></p>
+            <label for="resetCode">Código que te ha llegado al correo</label>
+            <input id="resetCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 cifras">
+            <label for="resetPin">Tu PIN nuevo</label>
+            <input id="resetPin" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" placeholder="6 cifras, que no sea 123456">
+            <label for="resetPin2">Repite el PIN nuevo</label>
+            <input id="resetPin2" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" placeholder="6 cifras">
+          </div>
+          <label class="check"><input id="remember" type="checkbox" checked> Mantener la sesión en este móvil (30 días)</label>
+          <p id="loginError" class="error" hidden></p>
+          <button id="teamLoginBtn" class="btn primary" type="button">Entrar</button>
+          <button id="resetBtn" class="btn ghost" type="button" style="margin-top:10px">Crear o cambiar mi PIN</button>
+        </div>
+        <details id="oldLogin" class="oldlogin">
+          <summary>Entrar con la clave del equipo (provisional)</summary>
+          <label for="password">Clave de acceso del equipo</label>
+          <input id="password" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="••••••••">
+          <button id="loginBtn" class="btn ghost" type="button" style="margin-top:12px">Entrar con la clave</button>
+        </details>
       </div>
     </section>
 
@@ -79,7 +101,12 @@
         <div class="card stepc" id="stepWho" data-step="2">
           <div class="step" role="button" tabindex="0" aria-expanded="true" aria-controls="sb2"><span class="num" id="num2" data-n="2">2</span><span class="stitle">Quién y qué evento</span><span class="sval"></span><span class="chev"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span></div>
           <div class="sbody" id="sb2">
-            <label class="sub" for="person">Persona</label>
+            <div id="payerBox" hidden>
+              <p id="whoAmI" class="muted small" style="margin:0 0 8px"></p>
+              <span class="sub" style="display:block">¿Quién lo ha pagado?</span>
+              <div id="payerTiles" class="dtiles payer" role="radiogroup" aria-label="Quién lo ha pagado"></div>
+            </div>
+            <label class="sub" for="person" id="personLabel">Persona</label>
             <select id="person" required></select>
             <p id="personNote" class="note" hidden></p>
             <div id="pinBox" hidden style="margin-top:12px">
@@ -230,7 +257,7 @@
 
     <!-- MIS GASTOS -->
     <section id="mineView" class="view" hidden>
-      <div class="card">
+      <div class="card" id="mineAsk">
         <label class="sub first" for="minePerson">Persona</label>
         <select id="minePerson"></select>
         <div id="minePinBox" style="margin-top:12px">

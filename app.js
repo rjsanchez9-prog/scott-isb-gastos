@@ -8,7 +8,7 @@
   var MAX_FILES = 4, MAX_PDF_MB = 7, BLUR_THRESHOLD = 200, TIMEOUT_MS = 60000, AI_DEBOUNCE = 900;
   var $ = function (id) { return document.getElementById(id); };
   var PW_DAYS = 30, RETRY_MIN = [1, 2, 5, 15, 60], MAX_TRIES = 6, AI_MAX_SIDE = 1600; // la clave caduca a los 30 días; la cola reintenta con espera creciente
-  var state = { password: '', pins: {}, salary: false, config: null, files: [], force: false, clientId: '', offline: false, flushing: false, again: false, eventManual: false, ivaAuto: false, clubAuto: false, clubPrev: '', pinWarned: false, pwWarned: false,
+  var state = { team: null, password: '', pins: {}, salary: false, config: null, files: [], force: false, clientId: '', offline: false, flushing: false, again: false, eventManual: false, ivaAuto: false, clubAuto: false, clubPrev: '', pinWarned: false, pwWarned: false,
     review: false, supAuto: false, uploading: false, sending: '', qOpen: false, updateShown: false }; // review: resumen tras la lectura · supAuto: concepto sugerido por el proveedor · sending: gasto de la cola en envío · qOpen: panel de la cola abierto
   var ai = { seq: 0, timer: null, touched: {}, tag: {}, doubt: {}, view: 'none', data: null, filling: false, firstKey: '', read: false }; // lectura automática del papel
 
@@ -64,8 +64,8 @@
     } catch (e) {}
   }
   function clearSession() { // borra credenciales y preferencias de la persona; la cola de gastos pendientes se conserva
-    state.mpin = ''; state.pins = {};
-    try { ['gx.pw', 'gx.cfg', 'gx.pins', 'gx.mpin', 'gx.person', 'gx.events'].forEach(function (k) { localStorage.removeItem(k); sessionStorage.removeItem(k); }); } catch (e) {}
+    state.mpin = ''; state.pins = {}; state.team = null;
+    try { ['gx.pw', 'gx.ts', 'gx.payer', 'gx.cfg', 'gx.pins', 'gx.mpin', 'gx.person', 'gx.events'].forEach(function (k) { localStorage.removeItem(k); sessionStorage.removeItem(k); }); } catch (e) {}
   }
   function loadPins() { state.mpin = ssGet('gx.mpin') || ''; try { state.pins = JSON.parse(ssGet('gx.pins') || '{}') || {}; } catch (e) { state.pins = {}; } }
   function savePins() { ssSet('gx.pins', JSON.stringify(state.pins)); }
@@ -96,6 +96,8 @@
     parking: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/>',
     plane: '<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    wallet: '<path d="M4 7a2 2 0 0 1 2-2h12v4"/><rect x="3" y="7" width="18" height="13" rx="2"/><circle cx="16.5" cy="13.5" r="1.3" fill="currentColor"/>',
+    card: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/>',
     warn: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18.5v.5"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     sparkle: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 17l.7 1.8 1.8.7-1.8.7L19 22l-.7-1.8-1.8-.7 1.8-.7z"/>',
@@ -157,6 +159,14 @@
   /* ---------- API (real o simulada) ---------- */
   function api(body, onProgress) { // onProgress(cargado, total, guardando): si se pide, la subida va por XHR para ver el progreso real; si XHR falla (CORS) o no existe, se usa fetch
     if (CFG.env) body = Object.assign({}, body, { env: CFG.env }); // entorno de pruebas: solo existe si config.js lo define
+    if (state.team && !/^team(Login|CodeRequest|SetPin|Logout)$/.test(body.action)) { // v45: con sesión personal no viajan ni la clave del equipo ni el PIN
+      body = Object.assign({}, body, { teamSession: state.team.t }); delete body.password; delete body.pin; delete body.person;
+      if (body.action === 'submit' && body.data) body.data = Object.assign({}, body.data, { payer: payerOf(body.data.person) });
+      return apiRaw(body, onProgress).then(function (r) { if (r && r.sessionError) teamLost(r.error); return r; });
+    }
+    return apiRaw(body, onProgress);
+  }
+  function apiRaw(body, onProgress) {
     if (MOCK) return mockApi(body, onProgress);
     if (!CFG.backendUrl || /PEGAR/.test(CFG.backendUrl)) return Promise.reject(netError('La plataforma aún no está conectada al servidor.'));
     if (onProgress && window.XMLHttpRequest && ('upload' in XMLHttpRequest.prototype)) {
@@ -227,6 +237,80 @@
     $('loginError').textContent = msg; $('loginError').hidden = false;
   }
 
+  /* ---------- v45: acceso personal (correo + PIN) ---------- */
+  function readTs() { var o = null; try { o = JSON.parse(lsGet('gx.ts') || ssGet('gx.ts') || 'null'); } catch (e) {} return (o && o.t && o.exp > Date.now()) ? o : null; }
+  function payerOf(person) { if (!state.team) return ''; if (person === state.team.name) return 'yo'; var c = (state.config && state.config.persons) || []; var p = c.filter(function (x) { return x.name === person; })[0]; return p && p.supplier ? 'proveedor' : 'tarjeta'; }
+  function startTeam(res, remember) {
+    var exp = Date.now() + (remember ? 30 : 0.5) * 86400000, o = { t: res.session || state.team.t, name: res.me.name, salary: !!res.me.salary, exp: (state.team && !res.session) ? state.team.exp : exp };
+    state.team = o; try { (remember || lsGet('gx.ts') ? localStorage : sessionStorage).setItem('gx.ts', JSON.stringify(o)); } catch (e) {}
+    if (res.config) lsSet('gx.cfg', JSON.stringify(res.config));
+    startSession('', res.config || JSON.parse(lsGet('gx.cfg') || 'null'), !res.config);
+  }
+  function teamLost(msg) {
+    var em = $('teamEmail').value || lsGet('gx.email') || '';
+    clearSession(); state.password = ''; $('queueBanner').hidden = true; show('loginView'); $('teamEmail').value = em;
+    $('loginError').textContent = msg || 'Tu sesión ha caducado. Vuelve a entrar con tu correo y tu PIN.'; $('loginError').hidden = false;
+  }
+  function loginErr(m) { $('loginError').textContent = m; $('loginError').hidden = !m; }
+  function teamLogin() {
+    var em = $('teamEmail').value.trim(), pin = $('teamPin').value.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return loginErr('Escribe tu correo.');
+    if (!/^\d{6}$/.test(pin)) return loginErr('El PIN tiene 6 cifras.');
+    loginErr(''); busy(true, 'Comprobando…'); lsSet('gx.email', em);
+    api({ action: 'teamLogin', email: em, pin: pin }).then(function (res) {
+      busy(false);
+      if (!res || !res.ok) { loginErr((res && res.error) || 'Correo o PIN incorrectos.'); if (res && res.noPin) $('resetBtn').focus(); return; }
+      $('teamPin').value = ''; startTeam(res, $('remember').checked); toast('Hola, ' + res.me.name.split(' ')[0]);
+    }).catch(function (e) { busy(false); loginErr(e && e.server ? e.message : 'No se pudo conectar. Revisa la cobertura.'); });
+  }
+  function resetMode(on) { $('resetBox').hidden = !on; $('teamPinRow').hidden = on; $('teamLoginBtn').textContent = on ? 'Guardar mi PIN y entrar' : 'Entrar'; $('resetBtn').textContent = on ? 'Volver' : 'Crear o cambiar mi PIN'; state.resetting = on; loginErr(''); }
+  function resetRequest() {
+    if (state.resetting) { resetMode(false); return; }
+    var em = $('teamEmail').value.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) { loginErr('Escribe primero tu correo y vuelve a pulsar «Crear o cambiar mi PIN».'); $('teamEmail').focus(); return; }
+    busy(true, 'Enviando el código…'); lsSet('gx.email', em);
+    api({ action: 'teamCodeRequest', email: em }).then(function (res) {
+      busy(false);
+      if (!res || !res.ok) { loginErr((res && res.error) || 'No se pudo enviar el código.'); return; }
+      resetMode(true); $('resetInfo').textContent = res.message + ' Si no lo ves, mira en «Spam» o «Promociones». Si tu correo no está dado de alta, pídeselo a administración.'; $('resetCode').focus();
+    }).catch(function (e) { busy(false); loginErr(e && e.server ? e.message : 'No se pudo conectar. Revisa la cobertura.'); });
+  }
+  function resetSave() {
+    var em = $('teamEmail').value.trim(), code = $('resetCode').value.replace(/\D/g, ''), p1 = $('resetPin').value.trim(), p2 = $('resetPin2').value.trim();
+    if (code.length !== 6) return loginErr('Escribe el código de 6 cifras que te ha llegado al correo.');
+    if (!/^\d{6}$/.test(p1)) return loginErr('El PIN nuevo tiene que tener 6 cifras.');
+    if (p1 !== p2) return loginErr('Los dos PIN no coinciden.');
+    loginErr(''); busy(true, 'Guardando tu PIN…');
+    api({ action: 'teamSetPin', email: em, code: code, pin: p1, remember: $('remember').checked }).then(function (res) {
+      busy(false);
+      if (!res || !res.ok) { loginErr((res && res.error) || 'No se pudo guardar el PIN.'); return; }
+      ['resetCode', 'resetPin', 'resetPin2'].forEach(function (i) { $(i).value = ''; }); resetMode(false);
+      startTeam(res, $('remember').checked); toast('PIN guardado. Hola, ' + res.me.name.split(' ')[0]);
+    }).catch(function (e) { busy(false); loginErr(e && e.server ? e.message : 'No se pudo conectar. Revisa la cobertura.'); });
+  }
+  /* «¿Quién lo ha pagado?»: con sesión personal la persona no se elige; el servidor pone el nombre */
+  var PAYERS = [['yo', 'wallet', 'Lo he pagado yo', 'Te lo devolvemos en la liquidación'], ['tarjeta', 'card', 'Tarjeta del club', 'No entra en tu liquidación'], ['proveedor', 'invoice', 'Transferencia del club', 'Factura de proveedor (agencia…)']];
+  function applyTeamMode() {
+    var on = !!state.team;
+    $('payerBox').hidden = !on; $('personLabel').hidden = on; $('person').hidden = on; $('mineAsk').hidden = on;
+    if (!on) return;
+    var c = state.config, sel = $('person'), card = c.persons.filter(function (x) { return !x.reimbursable && !x.supplier; })[0], sup = c.persons.filter(function (x) { return x.supplier; })[0];
+    sel.innerHTML = ''; sel.appendChild(opt(state.team.name, state.team.name, { reimb: '1', sup: '0', nopin: '1' }));
+    if (card) sel.appendChild(opt(card.name, card.name, { reimb: '0', sup: '0', nopin: '1' }));
+    if (sup) sel.appendChild(opt(sup.name, sup.name, { reimb: '1', sup: '1', nopin: '1' }));
+    var names = { yo: state.team.name, tarjeta: card && card.name, proveedor: sup && sup.name }, box = $('payerTiles'); box.innerHTML = '';
+    PAYERS.forEach(function (p) {
+      if (!names[p[0]]) return;
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'dtile'; b.setAttribute('role', 'radio'); b.dataset.v = names[p[0]];
+      b.innerHTML = icon(p[1], 26) + '<span><b>' + esc(p[2]) + '</b><small>' + esc(p[3]) + '</small></span>';
+      b.addEventListener('click', function () { sel.value = b.dataset.v; lsSet('gx.payer', p[0]); onPersonChange(); });
+      box.appendChild(b);
+    });
+    $('whoAmI').textContent = 'Has entrado como ' + state.team.name + '.';
+    var last = lsGet('gx.payer'); sel.value = names[last] || state.team.name; onPersonChange();
+  }
+  function markPayer() { var v = $('person').value; Array.prototype.forEach.call($('payerTiles').querySelectorAll('.dtile'), function (b) { var on = b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); }); }
+
   /* ---------- formulario ---------- */
   function opt(v, t, extra) { var o = document.createElement('option'); o.value = v; o.textContent = t; if (extra) Object.keys(extra).forEach(function (k) { o.dataset[k] = extra[k]; }); return o; }
   function initForm() {
@@ -248,7 +332,7 @@
     var lp = lsGet('gx.person'); if (lp) { p.value = lp; mp.value = lp; }
     $('date').value = ''; $('date').max = todayISO(); $('date').min = '2026-11-01';
     $('minePin').value = ''; mine.res = null; mine.person = ''; $('mineBody').innerHTML = '';
-    aiReset(); onPersonChange(); onMinePersonChange(); updateSteps();
+    aiReset(); onPersonChange(); onMinePersonChange(); applyTeamMode(); updateSteps();
   }
   /* ---------- IVA en chips grandes (el <select id="ivaRate"> oculto sigue siendo el valor real) ---------- */
   var IVA_CHIPS = [['21', '21 %'], ['10', '10 %'], ['4', '4 %'], ['0', '0 %'], ['multi', 'Varios']];
@@ -322,7 +406,8 @@
     applyEvent();
     $('pinBox').hidden = !needsPin(); $('pin').value = needsPin() ? (state.pins[sel.value] || (sel.value !== 'José María Sánchez' && state.mpin) || '') : ''; state.salary = false; $('pinStatus').textContent = '';
     if (sel.value) { lsSet('gx.person', sel.value); if ($('minePerson').value !== sel.value) { $('minePerson').value = sel.value; onMinePersonChange(); } } // «Mis gastos» sigue a la persona elegida aquí
-    if (needsPin() && $('pin').value) verifyPin();
+    if (state.team) { state.salary = !!(state.team.salary && sel.value === state.team.name); markPayer(); updateIva(); }
+    else if (needsPin() && $('pin').value) verifyPin();
     updateStep2();
   }
   /* ---------- pasos: marca de completado, plegado y resumen «Revisa y envía» ---------- */
@@ -1000,7 +1085,7 @@
   /* ---------- envío de la cola ---------- */
   function flushQueue() {
     if (state.flushing) { state.again = true; return Promise.resolve(); } // si llega otra orden mientras envía, se repasa al terminar
-    if (!state.password || !navigator.onLine) return Promise.resolve();
+    if (!(state.password || state.team) || !navigator.onLine) return Promise.resolve();
     state.flushing = true;
     return qAll().then(function (items) {
       var sent = 0, badPins = {}, now = Date.now();
@@ -1008,7 +1093,7 @@
         return p.then(function (stop) {
           if (stop) return true;
           var pinV = it.pin || state.pins[it.data.person] || '';
-          if (!pinV && personNeedsPin(it.data.person)) { // sin PIN no se envía (cada intento vacío cuenta como fallo y bloquea); el aviso, una vez por sesión, y no frena a los demás
+          if (!state.team && !pinV && personNeedsPin(it.data.person)) { // sin PIN no se envía (cada intento vacío cuenta como fallo y bloquea); el aviso, una vez por sesión, y no frena a los demás
             if (!state.pinWarned) { state.pinWarned = true; toast('Falta el PIN de ' + it.data.person + ': ábrelo en «Subir gasto» y escríbelo para enviar los pendientes.'); }
             return false;
           }
@@ -1105,6 +1190,7 @@
   }
   function openMine() {
     show('mineView');
+    if (state.team) { if (mine.res && mine.person === state.team.name) renderMine(); else loadMine(); return; }
     if (!$('minePerson').value && $('person').value) { $('minePerson').value = $('person').value; onMinePersonChange(); }
     else if (mineNeedsPin() && !$('minePin').value && $('person').value === $('minePerson').value && $('pin').value.trim()) $('minePin').value = $('pin').value.trim();
     if (mine.res && mine.person === $('minePerson').value) { renderMine(); return; }
@@ -1112,10 +1198,13 @@
     else $('mineBody').innerHTML = '<p class="empty">Elige tu nombre' + (mineNeedsPin() || !$('minePerson').value ? ', escribe tu PIN' : '') + ' y pulsa «Ver mis gastos».</p>';
   }
   function loadMine() {
-    var person = $('minePerson').value, pin = mineNeedsPin() ? $('minePin').value.trim() : '', body = $('mineBody');
+    var person = state.team ? state.team.name : $('minePerson').value, pin = (!state.team && mineNeedsPin()) ? $('minePin').value.trim() : '', body = $('mineBody');
+    if (state.team) { body.innerHTML = '<p class="empty">Cargando…</p>'; }
+    else {
     if (!person) { body.innerHTML = '<p class="empty">Elige tu nombre para ver tus gastos.</p>'; return; }
     if (mineNeedsPin() && !pin) { body.innerHTML = '<p class="empty">Escribe tu PIN personal para ver tus gastos.</p>'; $('minePin').focus(); return; }
     body.innerHTML = '<p class="empty">Cargando…</p>';
+    }
     Promise.all([api({ action: 'mine', password: state.password, person: person, pin: pin }).catch(function (e) { return { ok: false, error: e.message, network: !!(e && e.network) }; }), qAll()]).then(function (r) {
       if (mine.person !== person) { mine.status = ''; mine.event = ''; }
       mine.person = person; mine.res = r[0]; mine.local = r[1].filter(function (i) { return i.data.person === person; });
@@ -1139,7 +1228,7 @@
     function wire() { // conmutador por evento / por mes de los gráficos
       Array.prototype.forEach.call(body.querySelectorAll('.chip[data-g]'), function (b) { b.addEventListener('click', function () { mine.group = b.dataset.g; renderMine(); }); });
     }
-    if (!all.length) { body.innerHTML = html + (res.ok ? '<p class="empty">Todavía no hay gastos de ' + esc(person) + '.</p>' : ''); wire(); return; }
+    if (!all.length) { body.innerHTML = html + (res.ok ? '<p class="empty">Todavía no hay gastos ' + (state.team ? 'a tu nombre' : 'de ' + esc(person)) + '.</p>' : '') + mineClub(res); wire(); return; }
     var sts = [], evs = [];
     all.forEach(function (x) { if (sts.indexOf(x.status) < 0) sts.push(x.status); if (evs.indexOf(x.event) < 0) evs.push(x.event); });
     if (sts.indexOf(mine.status) < 0) mine.status = '';
@@ -1150,9 +1239,16 @@
     var tot = shown.reduce(function (a, x) { return a + x.amount; }, 0);
     html += '<p class="mine-sum">' + shown.length + ' gasto' + (shown.length === 1 ? '' : 's') + ' · <b>' + fmt(tot) + ' €</b>' + ((mine.status || mine.event) ? ' <span class="muted">(filtrado)</span>' : '') + '</p>';
     html += shown.length ? '<ul class="items">' + shown.map(function (x) { return x.li; }).join('') + '</ul>' : '<p class="empty">Ningún gasto con ese filtro.</p>';
+    html += mineClub(res);
     body.innerHTML = html; wire();
     Array.prototype.forEach.call(body.querySelectorAll('.chip[data-st]'), function (b) { b.addEventListener('click', function () { mine.status = b.dataset.st; renderMine(); }); });
     var se = $('mineEvent'); if (se) se.addEventListener('change', function () { mine.event = se.value; renderMine(); });
+  }
+
+  function mineClub(res) { // v45: lo que la persona registró con la tarjeta del club o para pagar por transferencia
+    if (!res || !res.ok || !res.club || !res.club.length) return '';
+    return '<div class="mine-club"><h3>Pagado por el club y registrado por ti</h3><p class="muted small" style="margin:0 0 8px">Tarjeta del club o transferencia a proveedores: no entra en tu liquidación. Total ' + fmt(res.clubTotal) + ' €.</p><ul class="items">'
+      + res.club.map(function (i) { return '<li><span class="t">' + esc(i.event) + '</span><span class="a">' + fmt(i.amount) + ' €</span><span class="s">' + esc(dmy(i.date)) + ' · ' + esc(i.concept) + (i.supplier ? ' · ' + esc(i.supplier) : '') + ' · ' + esc(i.payer) + ' · ' + esc(i.status) + (i.review === 'Incidencia' ? ' · Incidencia: ' + esc(i.reviewNote || '') : '') + '</span></li>'; }).join('') + '</ul></div>';
   }
 
   /* ---------- servidor simulado (solo ?mock=1) ---------- */
@@ -1192,6 +1288,20 @@
       }
       setTimeout(function () {
         if (window.__mockOffline) return rej(netError('Sin conexión'));
+        if (/^team/.test(body.action) || body.teamSession) { // v45: acceso personal simulado (cualquier correo, PIN 123456, código 111111)
+          var meD = { name: 'Persona A', salary: false };
+          if (body.action === 'teamCodeRequest') return res({ ok: true, message: 'Si ese correo es del equipo, te llegará un código en unos segundos. Caduca en 10 minutos.' });
+          if (body.action === 'teamLogout') return res({ ok: true });
+          if (body.action === 'teamLogin' && body.pin !== '123456') return res({ ok: false, error: 'Correo o PIN incorrectos. (modo demo: 123456)' });
+          if (body.action === 'teamSetPin' && body.code !== '111111') return res({ ok: false, error: 'Código incorrecto. Te quedan 4 intentos. (modo demo: 111111)' });
+          if (body.action === 'teamLogin' || body.action === 'teamSetPin' || body.action === 'teamMe') {
+            return mockApi({ action: 'login', password: 'demo' }).then(function (r) { r.config.events = r.config.events.filter(function (e) { return e.id !== 'proy'; }); res({ ok: true, session: body.action === 'teamMe' ? undefined : 'd'.repeat(96), config: r.config, me: meD }); });
+          }
+          var b2 = Object.assign({}, body, { password: 'demo', pin: '123456' }); delete b2.teamSession;
+          if (body.action === 'submit') { var pay = body.data.payer; b2.data = Object.assign({}, body.data, { person: pay === 'yo' ? meD.name : (pay === 'tarjeta' ? 'Tarjeta empresa' : 'Proveedor') }); }
+          if (body.action === 'mine') { b2.person = meD.name; return mockApi(b2).then(function (r) { r.club = mockDb.filter(function (x) { return x.person !== meD.name && x.by === meD.name; }).map(function (x) { return { date: x.date, event: x.event, concept: x.concept, supplier: x.supplier, amount: x.amount, payer: x.person === 'Tarjeta empresa' ? 'Tarjeta del club' : 'Transferencia del club', status: x.person === 'Tarjeta empresa' ? 'No se liquida' : x.status }; }); r.clubTotal = r.club.reduce(function (t, x) { return t + Number(x.amount); }, 0); res(r); }); }
+          return mockApi(b2).then(function (r) { if (body.action === 'submit' && r.ok) { var last = mockDb[mockDb.length - 1]; if (last) last.by = meD.name; } res(r); });
+        }
         if (body.password !== 'demo') return res({ ok: false, error: 'Clave incorrecta (modo demo: usa "demo")' });
         if (body.action === 'extract') { if (!body.files || !body.files.length) return res({ ok: false, error: 'Faltan archivos', unavailable: false }); return res(JSON.parse(JSON.stringify(aiRes))); }
         if (['pin', 'submit', 'mine'].indexOf(body.action) >= 0 && (body.action === 'submit' ? body.data.person : body.person) !== 'Tarjeta empresa' && body.pin !== '123456') return res({ ok: false, pinError: true, error: 'PIN incorrecto (modo demo: 123456)' });
@@ -1223,7 +1333,10 @@
   /* ---------- eventos ---------- */
   $('loginBtn').addEventListener('click', function () { var pw = $('password').value.trim(); if (!pw) { $('loginError').textContent = 'Escribe la clave'; $('loginError').hidden = false; return; } $('loginError').hidden = true; doLogin(pw, $('remember').checked, false); });
   $('password').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('loginBtn').click(); });
-  $('logout').addEventListener('click', function () { clearSession(); state.password = ''; $('password').value = ''; $('queueBanner').hidden = true; show('loginView'); });
+  $('logout').addEventListener('click', function () { if (state.team) { api({ action: 'teamLogout', teamSession: state.team.t }).catch(function () {}); } clearSession(); state.password = ''; $('password').value = ''; $('queueBanner').hidden = true; mine.res = null; show('loginView'); $('teamEmail').value = lsGet('gx.email') || ''; });
+  $('teamLoginBtn').addEventListener('click', function () { if (state.resetting) resetSave(); else teamLogin(); });
+  $('resetBtn').addEventListener('click', resetRequest);
+  ['teamEmail', 'teamPin', 'resetPin2'].forEach(function (i) { $(i).addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); $('teamLoginBtn').click(); } }); });
   $('tabUpload').addEventListener('click', function () { show('formView'); });
   $('tabMine').addEventListener('click', openMine);
   $('minePerson').addEventListener('change', onMinePersonChange);
@@ -1267,7 +1380,7 @@
   $('queueRetry').addEventListener('click', function () { if (!navigator.onLine) toast('Aún no hay cobertura'); state.offline = false; retryFailed(''); });
   window.addEventListener('online', function () { state.offline = false; flushQueue(); });
   document.addEventListener('visibilitychange', function () { if (!document.hidden) flushQueue(); });
-  setInterval(function () { flushQueue(); if (state.password) renderQueue(); }, 60000); // el panel de la cola actualiza el «próximo intento en…»
+  setInterval(function () { flushQueue(); if (state.password || state.team) renderQueue(); }, 60000); // el panel de la cola actualiza el «próximo intento en…»
 
   /* ---------- versión nueva de la app (service worker) ---------- */
   function formDirty() { // formulario a medias: hay algo escrito o adjuntado
@@ -1289,11 +1402,16 @@
   }
 
   /* ---------- arranque ---------- */
-  var pw = savedPassword();
-  show('loginView');
+  var pw = savedPassword(), ts = readTs();
+  show('loginView'); $('teamEmail').value = lsGet('gx.email') || '';
   if (MOCK) { mockAiPresets(); if (/[?&]offline=1/.test(location.search)) window.__mockOffline = true; } // &offline=1: el servidor simulado falla por red (para probar la cola)
-  if (MOCK) { $('loginError').textContent = 'MODO DEMO: clave "demo". No se guarda nada real.'; $('loginError').hidden = false; }
-  if (pw) {
+  if (MOCK) { $('loginError').textContent = 'MODO DEMO: cualquier correo y PIN 123456 (código 111111), o la clave "demo". No se guarda nada real.'; $('loginError').hidden = false; }
+  if (ts) {
+    state.team = ts; var tcfg = null; try { tcfg = JSON.parse(lsGet('gx.cfg') || 'null'); } catch (e) {}
+    if (!navigator.onLine && tcfg) { startSession('', tcfg, true); toast('Sin cobertura: puedes registrar gastos, se enviarán después.'); }
+    else api({ action: 'teamMe' }).then(function (r) { if (r && r.ok) startTeam(r, !!lsGet('gx.ts')); else if (!(r && r.sessionError)) teamLost(r && r.error); })
+      .catch(function () { if (tcfg) { startSession('', tcfg, true); toast('Sin cobertura: puedes registrar gastos, se enviarán después.'); } });
+  } else if (pw) {
     var cfg = null; try { cfg = JSON.parse(lsGet('gx.cfg') || 'null'); } catch (e) {}
     if (!navigator.onLine && cfg) { startSession(pw, cfg, true); toast('Sin cobertura: puedes registrar gastos, se enviarán después.'); }
     else doLogin(pw, !!lsGet('gx.pw'), true);

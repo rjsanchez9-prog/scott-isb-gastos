@@ -1601,10 +1601,11 @@
       + '<div class="sec"><span>Avisos y copias por correo</span></div>'
       + '<div class="acard"><p class="muted small" style="margin:0 0 8px"><b>Aviso de pendientes:</b> te llega' + (r.reminderEmail ? ' a ' + esc(r.reminderEmail) : '') + ' los lunes si hay gastos por revisar, y cada 2 días si se acumulan 10 o más.<br><b>Copia por correo:</b> el día 1 de cada mes, con todos los datos en archivos que abre Excel. Guárdala en tu ordenador.</p>'
       + '<div class="acts"><button id="mDigest" class="abtn link" type="button">Enviarme ahora el aviso</button><button id="mBackup" class="abtn link" type="button">Enviarme ahora la copia</button></div><div id="mMsg" class="msg"></div></div>'
-      + (team.length ? '<details class="more2"><summary>Correos del equipo (avisos de aprobado, incidencia y liquidado)</summary><div class="frm">'
-        + '<p class="muted small" style="margin:0">Quien tenga correo recibe un aviso cuando apruebas o marcas una incidencia en sus gastos, y cuando se le liquida. Quien no lo tenga, no recibe nada. Los correos se guardan solo en el servidor, no en la web.</p>'
+      + (team.length ? '<details class="more2"><summary>Correos del equipo (acceso a la app y avisos)</summary><div class="frm">'
+        + '<p class="muted small" style="margin:0">Con su correo cada persona entra en la app con su PIN personal. Además, quien tenga correo recibe un aviso cuando apruebas o marcas una incidencia en sus gastos, y cuando se le liquida. Quien no lo tenga, no recibe nada. Los correos se guardan solo en el servidor, no en la web.</p>'
         + team.map(function (t) { return '<label class="tm">' + esc(t.name) + '<input type="text" inputmode="email" autocapitalize="off" data-tm="' + esc(t.name) + '" placeholder="correo (opcional)" value="' + esc(t.email) + '"></label>'; }).join('')
         + '<button id="tmSave" class="abtn go" type="button">Guardar correos</button><div id="tmMsg" class="msg"></div></div></details>' : '')
+      + '<div class="sec"><span>Acceso del equipo a la app</span></div><div class="acard" id="accBox">' + accHtml() + '</div>'
       + v38Html()
       + '<p class="muted small">La clave de esta pantalla se guarda solo en este navegador mientras la sesión está abierta (o en el dispositivo, si marcaste «recordar»). La sesión se cierra tras 20 minutos sin usarla; si marcaste «recordar», la clave se conserva para la próxima vez.</p>'
       + '<button id="refresh" class="btn" type="button">Actualizar datos</button>';
@@ -1627,10 +1628,46 @@
       });
     }
     mail('mDigest', 'adminDigestTest', 'El aviso'); mail('mBackup', 'adminBackupMailNow', 'La copia');
+    wireAcc(); if (!state.acc && !state.accLoading) loadAcc();
     var tm = $('tmSave'); if (tm) tm.addEventListener('click', function () {
       var emails = {}; Array.prototype.forEach.call($('tab-mas').querySelectorAll('[data-tm]'), function (i) { emails[i.dataset.tm] = i.value.trim(); });
       busy(true, 'Guardando…'); touch();
-      api({ action: 'adminSetTeamEmails', emails: emails }).then(function (res) { busy(false); if (!res || !res.ok) { msg('tmMsg', srvErr(res, 'No se pudo guardar'), false); return; } state.rep.team = res.team; msg('tmMsg', 'Guardado: ' + res.n + ' persona(s) con correo.', true); });
+      api({ action: 'adminSetTeamEmails', emails: emails }).then(function (res) { busy(false); if (!res || !res.ok) { msg('tmMsg', srvErr(res, 'No se pudo guardar'), false); return; } state.rep.team = res.team; msg('tmMsg', 'Guardado: ' + res.n + ' persona(s) con correo.', true); loadAcc(); });
+    });
+  }
+  /* ---------- v45: acceso del equipo (correo + PIN personal) ---------- */
+  function accHtml() {
+    var a = state.acc;
+    if (!a) return '<p class="muted small" style="margin:0">' + (state.accErr ? esc(state.accErr) : 'Cargando…') + '</p>';
+    var n = a.length, withMail = a.filter(function (t) { return t.email; }).length, withPin = a.filter(function (t) { return t.pin && t.email; }).length;
+    return '<p class="muted small" style="margin:0 0 8px">Cada persona entra en la app con su correo y su PIN de 6 cifras. La primera vez (o si lo olvida) pulsa «Crear o cambiar mi PIN» y le llega un código a su correo. «Enviar acceso» le manda el enlace de la app y cómo entrar. ' + withPin + ' de ' + n + ' listas para entrar; ' + (n - withMail) + ' sin correo.</p>'
+      + a.map(function (t) {
+        var st = !t.email ? '<span class="pill pend">Sin correo</span>' : (t.locked ? '<span class="pill inc">Bloqueado</span>' : (t.pin ? '<span class="pill rev">Con PIN</span>' : '<span class="pill">Sin PIN todavía</span>'));
+        return '<div class="qrow acc"><span><b>' + esc(t.name) + '</b><br><span class="muted small">' + esc(t.email || 'pon su correo arriba') + (t.sessions ? ' · ' + t.sessions + (t.sessions === 1 ? ' sesión abierta' : ' sesiones abiertas') : '') + (t.projects && t.projects.length ? ' · ' + esc(t.projects.join(', ')) : '') + '</span></span><span class="n">' + st + '</span><span class="accb">'
+          + (t.email ? '<button class="abtn link" type="button" data-acc="invite" data-p="' + esc(t.name) + '">Enviar acceso</button>' : '')
+          + (t.locked ? '<button class="abtn link" type="button" data-acc="unlock" data-p="' + esc(t.name) + '">Desbloquear</button>' : '')
+          + (t.sessions ? '<button class="abtn link" type="button" data-acc="logout" data-p="' + esc(t.name) + '">Cerrar sesiones</button>' : '') + '</span></div>';
+      }).join('') + '<div id="accMsg" class="msg"></div>';
+  }
+  function loadAcc() {
+    state.accLoading = true;
+    api({ action: 'adminTeam' }).then(function (res) { state.accLoading = false; if (res && res.ok) { state.acc = res.team; state.accErr = ''; } else state.accErr = srvErr(res, 'No se pudo cargar (¿servidor sin actualizar?)'); var b = $('accBox'); if (b) { b.innerHTML = accHtml(); wireAcc(); } })
+      .catch(function () { state.accLoading = false; });
+  }
+  function wireAcc() {
+    var b = $('accBox'); if (!b) return;
+    Array.prototype.forEach.call(b.querySelectorAll('[data-acc]'), function (x) {
+      x.addEventListener('click', function () {
+        var op = x.dataset.acc, p = x.dataset.p;
+        if (op === 'invite' && !confirm('¿Enviar a ' + p + ' un correo con el enlace de la app y cómo entrar?')) return;
+        busy(true, 'Un momento…'); touch();
+        api({ action: 'adminTeamAction', person: p, op: op }).then(function (res) {
+          busy(false);
+          if (!res || !res.ok) { msg('accMsg', srvErr(res, 'No se pudo'), false); return; }
+          state.acc = res.team; b.innerHTML = accHtml(); wireAcc();
+          msg('accMsg', op === 'invite' ? 'Acceso enviado a ' + res.sent + '.' : (op === 'unlock' ? p + ' desbloqueado.' : 'Sesiones de ' + p + ' cerradas.'), true);
+        });
+      });
     });
   }
   /* ---------- novedades del servidor v38 en «Más» (reconstruir hoja, segundo correo de la copia, origen de las listas, volcado) ---------- */
@@ -1900,6 +1937,12 @@
       if (!mock.ai.hasKey) return bad('Falta la clave de la IA');
       if (window.__mockAiFail) return bad('La IA no ha respondido (error 401): revisa la clave');
       return ok({ model: mock.ai.model, ms: 840 });
+    }
+    if (b.action === 'adminTeam' || b.action === 'adminTeamAction') {
+      mock.acc = mock.acc || {};
+      if (b.action === 'adminTeamAction') { var ma = mock.acc[b.person] = mock.acc[b.person] || {}; if (b.op === 'unlock') ma.locked = false; if (b.op === 'logout') ma.sessions = 0; }
+      var tn = Object.keys(mock.team).length ? Object.keys(mock.team) : ['Persona A', 'Persona B', 'Persona C']; var tl = tn.map(function (k, i) { var ma2 = mock.acc[k] || {}; return { name: k, email: mock.team[k] || (i < 2 ? 'persona' + (i + 1) + '@ejemplo.es' : ''), pin: i !== 1, locked: ma2.locked != null ? ma2.locked : i === 2, sessions: ma2.sessions != null ? ma2.sessions : (i === 0 ? 2 : 0), projects: i === 0 ? ['Proyecto de ejemplo'] : [] }; });
+      return ok({ team: tl, sent: b.op === 'invite' ? (tl.filter(function (x) { return x.name === b.person; })[0] || {}).email : undefined });
     }
     if (b.action === 'adminSetTeamEmails') { Object.keys(b.emails || {}).forEach(function (k) { if (b.emails[k]) mock.team[k] = b.emails[k]; else delete mock.team[k]; }); return ok({ n: Object.keys(mock.team).length, team: Object.keys(b.emails || {}).map(function (k) { return { name: k, email: mock.team[k] || '' }; }) }); }
     if (b.action === 'adminDigestTest') return ok({ result: 'aviso enviado (' + rows.filter(function (i) { return !i.review && i.status !== 'Anulado'; }).length + ' pendientes)' });
