@@ -342,6 +342,134 @@
       + (warnHtml() ? '<h2 style="margin-top:14px">Avisos</h2>' + warnHtml() : '') + '</div></div></div>';
     Array.prototype.forEach.call($('tab-pan').querySelectorAll('[data-go]'), function (b) { b.addEventListener('click', function () { selectTab(b.dataset.go); }); });
     var pz = $('tab-pan').querySelector('.pbzero'); if (pz) pz.addEventListener('toggle', function () { state.pbZeroOpen = pz.open; });
+    cqBind();
+  }
+  /** v44: subir el extracto del banco desde el Panel y resolver movimientos «Por confirmar». */
+  function cqBind() {
+    var b = $('cqUp'), f = $('cqFile');
+    if (b && f) {
+      b.addEventListener('click', function () { f.value = ''; f.click(); });
+      f.addEventListener('change', function () { if (f.files && f.files[0]) cqUpload(f.files[0]); });
+    }
+    Array.prototype.forEach.call($('tab-pan').querySelectorAll('[data-cqres]'), function (x) { x.addEventListener('click', function () { cqResolve(Number(x.dataset.cqres), x.dataset.st, x.closest('.cql')); }); });
+  }
+  function cqUpload(file) {
+    if (file.size > 8 * 1024 * 1024) { toast('El archivo es demasiado grande (máximo 8 MB)'); return; }
+    busy(true, 'Leyendo el extracto…'); touch();
+    parseBankFile(file).then(function (rows) {
+      if (!rows.length) { busy(false); toast('No encuentro movimientos en el archivo: hace falta fecha, concepto, importe, saldo y nº de apunte'); return; }
+      return new Promise(function (ok) { var fr = new FileReader(); fr.onload = function () { ok(String(fr.result).split(',')[1] || ''); }; fr.onerror = function () { ok(''); }; fr.readAsDataURL(file); }).then(function (b64) {
+        busy(true, 'Cargando ' + plural(rows.length, 'movimiento', 'movimientos') + '…');
+        return api({ action: 'adminExtracto', rows: rows, file: b64 ? { name: file.name, mime: file.type || 'application/octet-stream', base64: b64 } : null });
+      }).then(function (res) {
+        busy(false);
+        if (!res || !res.ok) { toast(srvErr(res, 'No se pudo cargar el extracto'), { long: true }); return; }
+        if (!res.added) { state.cqLast = '<b>Nada nuevo:</b> ' + esc(res.msg || 'todos los movimientos del archivo ya estaban cargados') + '.'; renderPan(); return; }
+        var parts = [];
+        if (res.cuadrados) parts.push(plural(res.cuadrados, 'cuadrado solo', 'cuadrados solos'));
+        if (res.porConfirmar) parts.push(plural(res.porConfirmar, 'por confirmar', 'por confirmar'));
+        if (res.neutros) parts.push(plural(res.neutros, 'apunte del banco', 'apuntes del banco'));
+        if (res.antiguos) parts.push(plural(res.antiguos, 'anterior al 1/10', 'anteriores al 1/10'));
+        var det = (res.items || []).map(function (it) { return '<div class="cql"><div><div>' + esc(it.concept) + '</div><div class="muted small">' + esc(dmy(it.date)) + ' · ' + esc(it.state) + (it.ref ? ' · ' + esc(it.ref) : '') + '</div></div><b>' + fmt(it.amount) + ' €</b></div>'; }).join('');
+        state.cqLast = '<b>Extracto cargado:</b> ' + plural(res.added, 'movimiento nuevo', 'movimientos nuevos') + ' hasta el ' + esc(dmy(res.to)) + ' (' + parts.join(', ') + ')' + (res.skipped ? ' · ' + res.skipped + ' ya estaban' : '') + (res.saved ? ' · original guardado en Drive' : '') + '.'
+          + '<details class="cqr c-ok" style="margin-top:6px"><summary><span class="cqt"><b>Ver los movimientos añadidos</b></span></summary><div class="cqd">' + det + '</div></details>';
+        reload('Extracto cargado');
+      });
+    }).catch(function (e) { busy(false); toast('No se pudo leer el archivo: ' + String(e && e.message || e)); });
+  }
+  function cqResolve(apunte, st, line) {
+    var what = line && line.firstElementChild && line.firstElementChild.firstElementChild ? line.firstElementChild.firstElementChild.textContent : 'apunte ' + apunte;
+    if (st === 'Neutro') {
+      if (!window.confirm('¿«' + what + '» no es un gasto ni un cobro del equipo (comisión, devolución del banco…)? Dejará de salir como pendiente.')) return;
+      busy(true, 'Guardando…'); touch();
+      api({ action: 'adminExtractoResolve', apunte: apunte, state: 'Neutro', ref: 'Marcado desde el Panel' }).then(function (res) { busy(false); if (!res || !res.ok) { toast(srvErr(res, 'No se pudo guardar')); return; } reload('Movimiento marcado'); });
+      return;
+    }
+    openReason({ title: 'Dar por cuadrado', ok: 'Guardar', label: '¿Con qué cuadra? (obligatorio)', ph: 'ej. factura 3/2027 de ISB, liquidación a Luis, cobro de SCOTT',
+      intro: '<p class="muted small" style="margin:0 0 8px"><b>' + esc(what) + '</b></p><p class="muted small">Se anota en la hoja de caja como «Cuadrado» con este texto en «Cuadra con».</p>',
+      call: function (why) { return { action: 'adminExtractoResolve', apunte: apunte, state: 'Cuadrado', ref: why }; },
+      after: function () { reload('Movimiento cuadrado'); } });
+  }
+  /** Lee el Excel (.xlsx) o CSV del banco en el navegador y devuelve filas {date, concept, amount, balance, apunte}. Sin librerías: el .xlsx es un zip con XML. */
+  function parseBankFile(file) {
+    var name = String(file.name || '').toLowerCase();
+    if (/\.csv$/.test(name)) return file.text().then(function (t) { return bankRows(csvGrid(t)); });
+    return file.arrayBuffer().then(xlsxGrid).then(bankRows);
+  }
+  function csvGrid(t) {
+    var lines = t.replace(/^\ufeff/, '').split(/\r?\n/), sep = (t.split(';').length > t.split(',').length) ? ';' : ',';
+    return lines.map(function (ln) { var out = [], cur = '', q = false; for (var i = 0; i < ln.length; i++) { var c = ln[i]; if (c === '"') { if (q && ln[i + 1] === '"') { cur += '"'; i++; } else q = !q; } else if (c === sep && !q) { out.push(cur); cur = ''; } else cur += c; } out.push(cur); return out; });
+  }
+  function xlsxGrid(buf) {
+    var dv = new DataView(buf), u8 = new Uint8Array(buf), n = u8.length, eocd = -1;
+    for (var i = n - 22; i >= Math.max(0, n - 70000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw new Error('no es un archivo .xlsx');
+    var count = dv.getUint16(eocd + 10, true), off = dv.getUint32(eocd + 16, true), entries = {}, td = new TextDecoder();
+    for (var k = 0; k < count; k++) {
+      if (dv.getUint32(off, true) !== 0x02014b50) break;
+      var method = dv.getUint16(off + 10, true), csize = dv.getUint32(off + 20, true), nl = dv.getUint16(off + 28, true), el = dv.getUint16(off + 30, true), cl = dv.getUint16(off + 32, true), lho = dv.getUint32(off + 42, true);
+      var nm = td.decode(u8.subarray(off + 46, off + 46 + nl));
+      entries[nm] = { method: method, csize: csize, lho: lho };
+      off += 46 + nl + el + cl;
+    }
+    function read(nm) {
+      var e = entries[nm]; if (!e) return Promise.resolve('');
+      var h = e.lho, nl2 = dv.getUint16(h + 26, true), el2 = dv.getUint16(h + 28, true), data = u8.subarray(h + 30 + nl2 + el2, h + 30 + nl2 + el2 + e.csize);
+      if (e.method === 0) return Promise.resolve(td.decode(data));
+      if (e.method !== 8 || typeof DecompressionStream === 'undefined') return Promise.reject(new Error('este navegador no puede abrir el .xlsx; guárdalo como CSV'));
+      return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    }
+    var sheetName = Object.keys(entries).filter(function (x) { return /^xl\/worksheets\/sheet\d+\.xml$/.test(x); }).sort(function (a, b) { return Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]); })[0];
+    if (!sheetName) throw new Error('el .xlsx no tiene hojas');
+    return Promise.all([read('xl/sharedStrings.xml'), read(sheetName)]).then(function (xs) {
+      var P = new DOMParser(), ss = [], grid = [];
+      if (xs[0]) Array.prototype.forEach.call(P.parseFromString(xs[0], 'application/xml').getElementsByTagName('si'), function (si) { ss.push(Array.prototype.map.call(si.getElementsByTagName('t'), function (t) { return t.textContent; }).join('')); });
+      Array.prototype.forEach.call(P.parseFromString(xs[1], 'application/xml').getElementsByTagName('row'), function (row) {
+        var r = Number(row.getAttribute('r')) || grid.length + 1, cells = [];
+        Array.prototype.forEach.call(row.getElementsByTagName('c'), function (c) {
+          var ref = c.getAttribute('r') || '', col = 0, letters = ref.replace(/\d+/g, '');
+          for (var j = 0; j < letters.length; j++) col = col * 26 + (letters.charCodeAt(j) - 64);
+          var t = c.getAttribute('t'), v = c.getElementsByTagName('v')[0], val = v ? v.textContent : '';
+          if (t === 's') val = ss[Number(val)] != null ? ss[Number(val)] : '';
+          else if (t === 'inlineStr') { var is = c.getElementsByTagName('t')[0]; val = is ? is.textContent : ''; }
+          else if (t === 'b') val = val === '1';
+          else if (t !== 'str' && val !== '' && !isNaN(Number(val))) val = Number(val);
+          cells[col - 1] = val;
+        });
+        grid[r - 1] = cells;
+      });
+      return grid;
+    });
+  }
+  function bankRows(grid) {
+    var norm = function (x) { return normKey(x).toLowerCase(); }, cols = null, out = [];
+    function toDate(v) {
+      if (v instanceof Date) return v.toISOString().slice(0, 10);
+      if (typeof v === 'number' && v > 20000 && v < 80000) { var d = new Date(Math.round((v - 25569) * 86400000)); return d.toISOString().slice(0, 10); }
+      var t = String(v == null ? '' : v).trim(), m = t.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return m[1] + '-' + m[2] + '-' + m[3];
+      m = t.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/); if (m) return m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
+      return '';
+    }
+    function toNum(v) {
+      if (typeof v === 'number') return r2(v);
+      var t = String(v == null ? '' : v).replace(/[\u00a0\s€]/g, '');
+      if (!t) return null;
+      if (/,\d{1,2}$/.test(t)) t = t.replace(/\./g, '').replace(',', '.'); else t = t.replace(/,/g, '');
+      var n = Number(t); return isFinite(n) ? r2(n) : null;
+    }
+    grid.forEach(function (row) {
+      if (!row) return;
+      if (!cols) {
+        var h = row.map(norm), fi = function (re) { for (var i = 0; i < h.length; i++) if (re.test(h[i])) return i; return -1; };
+        var d = fi(/^fecha/), c = fi(/concepto|descripci/), a = fi(/^importe/), b = fi(/^saldo/), ap = fi(/apunte|n.? ?apunte|^n[ºo.]?$/);
+        if (d >= 0 && a >= 0 && (c >= 0 || b >= 0)) { cols = { d: d, c: c >= 0 ? c : 2, a: a, b: b >= 0 ? b : 4, ap: ap >= 0 ? ap : 5 }; return; }
+        if (toDate(row[0]) && toNum(row[3]) != null && toNum(row[4]) != null) cols = { d: 0, c: 2, a: 3, b: 4, ap: 5 }; else return;
+      }
+      var date = toDate(row[cols.d]), amount = toNum(row[cols.a]), bal = toNum(row[cols.b]), apunte = Number(String(row[cols.ap] == null ? '' : row[cols.ap]).replace(/\D/g, ''));
+      if (!date || amount == null || bal == null || !(apunte > 0)) return;
+      out.push({ date: date, concept: String(row[cols.c] == null ? '' : row[cols.c]).trim(), amount: amount, balance: bal, apunte: apunte });
+    });
+    return out;
   }
   /** ¿Está todo cuadrado? (v43): comprobaciones del servidor con la hoja de caja + desviaciones del presupuesto (calculadas aquí). */
   function panCuadre() {
@@ -356,12 +484,16 @@
     var head = !C.ok ? '<span class="cqst warn">No se pudo leer la hoja de caja</span>' : (bad ? '<span class="cqst bad">' + plural(bad, 'cosa no cuadra', 'cosas no cuadran') + '</span>' : (warn ? '<span class="cqst warn">' + plural(warn, 'cosa por revisar', 'cosas por revisar') + '</span>' : '<span class="cqst ok">Todo cuadrado</span>'));
     items.sort(function (a, b) { return ORDER[a.st] - ORDER[b.st]; });
     var rows = items.map(function (x) {
-      var list = (x.list || []).slice(0, 30).map(function (l) { return '<div class="cql"><div><div>' + esc(pretty(l.t)) + '</div><div class="muted small">' + esc(pretty(l.s || '')) + '</div></div>' + (l.amount != null ? '<b>' + fmt(l.amount) + ' €</b>' : '') + '</div>'; }).join('');
+      var list = (x.list || []).slice(0, 30).map(function (l) {
+        var acts = x.k === 'banco' && l.apunte ? '<div class="cqres"><button class="abtn link xs" type="button" data-cqres="' + l.apunte + '" data-st="Cuadrado">Cuadra con…</button><button class="abtn link xs" type="button" data-cqres="' + l.apunte + '" data-st="Neutro">No es del equipo</button></div>' : '';
+        return '<div class="cql"><div><div>' + esc(pretty(l.t)) + '</div><div class="muted small">' + esc(pretty(l.s || '')) + '</div>' + acts + '</div>' + (l.amount != null ? '<b>' + fmt(l.amount) + ' €</b>' : '') + '</div>'; }).join('');
       var more = (x.list || []).length > 30 ? '<p class="muted small">… y ' + ((x.list || []).length - 30) + ' más</p>' : '';
       return '<details class="cqr c-' + x.st + '"' + (x.list && x.list.length ? '' : ' data-empty="1"') + '><summary><span class="cqi">' + ICON[x.st] + '</span><span class="cqt"><b>' + esc(x.title) + '</b><span class="muted small">' + esc(pretty(x.sub || '')) + '</span></span>'
         + (x.n ? '<span class="cqn">' + x.n + '</span>' : '') + '</summary>' + (list ? '<div class="cqd">' + list + more + '</div>' : '') + '</details>';
     }).join('');
-    return '<div class="card cq"><div class="pbhead"><h2>¿Está todo cuadrado?</h2>' + head + '</div>'
+    var up = state.cqLast ? '<div class="cqup">' + state.cqLast + '</div>' : '';
+    var upBtn = '<div class="acts cqacts"><button id="cqUp" class="abtn go" type="button">Subir extracto del banco</button><input id="cqFile" type="file" accept=".xlsx,.csv" hidden><span class="muted small">Excel (.xlsx) o CSV tal cual lo baja el banco. Solo se añaden los apuntes nuevos.</span></div>';
+    return '<div class="card cq"><div class="pbhead"><h2>¿Está todo cuadrado?</h2>' + head + '</div>' + upBtn + up
       + (C.ok ? rows : '<p class="muted small">' + esc(C.error || 'Sin datos') + '</p>')
       + '<p class="muted small" style="margin:8px 0 0">Cruza la hoja de caja (movimientos del banco' + (C.lastDate ? ' hasta el ' + esc(dmy(C.lastDate)) : '') + ') con lo registrado aquí. Toca una línea para ver el detalle.</p></div>';
   }
@@ -1649,6 +1781,8 @@
     if (b.action === 'adminKeyLogin') return ok({ session: 'demo', email: 'clave de emergencia', via: 'clave', expires: '2026-12-31 20:00' });
     if (b.action === 'adminLogout') return ok({});
     if (b.action === 'adminLogoutAll') return ok({ closed: 1, message: 'Cerradas 1 sesiones. Hay que volver a entrar en todos los dispositivos.' });
+    if (b.action === 'adminExtracto') { var rw = b.rows || []; return ok({ ok: true, added: rw.length, skipped: 0, cuadrados: Math.min(1, rw.length), porConfirmar: Math.max(0, rw.length - 1), neutros: 0, antiguos: 0, to: rw.length ? rw[rw.length - 1].date : '', saved: 'Extracto demo.xlsx', items: rw.map(function (r, i) { return { apunte: r.apunte, date: r.date, concept: r.concept, amount: r.amount, state: i ? 'Por confirmar' : 'Cuadrado', ref: i ? '' : 'Plataforma DEMO-1' }; }) }); }
+    if (b.action === 'adminExtractoResolve') return ok({});
     if (b.action === 'adminReport') {
       var pend = {}, dl = new Date(Date.now() + 12 * 86400000), dls = new Date(dl.getTime() - dl.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
       rows.filter(function (i) { return i.status === 'Pendiente'; }).forEach(function (i) { var p = pend[i.person] = pend[i.person] || { person: i.person, total: 0, count: 0, items: [] }; p.items.push(Object.assign({}, i)); p.total += i.net; p.count++; });
@@ -1669,7 +1803,7 @@
       var old = !!window.__mockOld || /[?&]old=1/.test(location.search), syncP = !!window.__mockSync || /[?&]sync=1/.test(location.search); /* también ?mock=1&old=1 y ?mock=1&sync=1 */
       var rep38 = old ? {} : { version: 43, cuadre: { ok: true, lastDate: '2026-12-10', items: [
         { k: 'extracto', title: 'Extracto del banco', st: 'ok', sub: 'último movimiento hace 5 días (2026-12-10) · saldo 12345 €', n: 0, list: [] },
-        { k: 'banco', title: 'Movimientos del banco sin cruzar', st: 'warn', n: 2, sub: '2 por confirmar · entradas 99 € · salidas 15,06 €', list: [{ t: 'ABONO DE EJEMPLO', s: '2026-12-08', amount: 99 }, { t: 'PAGO CON TARJETA DE EJEMPLO', s: '2026-12-01 · Falta la factura', amount: -15.06 }] },
+        { k: 'banco', title: 'Movimientos del banco sin cruzar', st: 'warn', n: 2, sub: '2 por confirmar · entradas 99 € · salidas 15,06 €', list: [{ t: 'ABONO DE EJEMPLO', s: '2026-12-08', amount: 99, apunte: 501 }, { t: 'PAGO CON TARJETA DE EJEMPLO', s: '2026-12-01 · Falta la factura', amount: -15.06, apunte: 502 }] },
         { k: 'emitidas', title: 'Facturas emitidas sin cobrar', st: 'ok', n: 0, sub: 'todas cobradas', list: [] },
         { k: 'atrasados', title: 'Cobros atrasados de 2026', st: 'warn', n: 2, sub: '2 pendientes de cobrar', list: [{ t: 'Cliente de ejemplo A', s: 'se esperaba en 2026-12', amount: 1000 }, { t: 'Cliente de ejemplo B', s: 'se esperaba en 2026-12', amount: 2000 }] },
         { k: 'patrocinadores', title: 'Patrocinadores con cobro vencido', st: 'ok', n: 0, sub: 'al día · próximo: Patrocinador de ejemplo, 5000 € en 2027-01', list: [] },
