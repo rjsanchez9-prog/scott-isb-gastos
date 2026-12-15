@@ -600,17 +600,17 @@
   }
 
 
-  /* ---------- pestaña Bandeja (v39): documentos que llegan por correo (etiqueta de Gmail) o subidos aquí, leídos por la IA, para registrar o descartar ---------- */
-  function v39() { return !!(state.rep && Number(state.rep.version) >= 39); }
+  /* ---------- pestaña Bandeja (v40): documentos que llegan por correo (etiqueta de Gmail) o subidos aquí, leídos por la IA, para registrar o descartar ---------- */
+  function v40() { return !!(state.rep && Number(state.rep.version) >= 40); }
   function paintBjTab() {
     var b = document.querySelector('.tab[data-tab="bj"]'); if (!b) return;
-    b.hidden = !v39();
+    b.hidden = !v40();
     var n = state.bj ? state.bj.pending.length : (state.rep && state.rep.inbox ? Number(state.rep.inbox.pending) || 0 : 0);
     $('nBj').textContent = n ? '(' + n + ')' : '';
-    if (!v39() && state.tab === 'bj') selectTab('rev');
+    if (!v40() && state.tab === 'bj') selectTab('rev');
   }
   function loadBj(quiet) {
-    if (!v39()) return Promise.resolve();
+    if (!v40()) return Promise.resolve();
     if (!quiet && !state.bj) $('tab-bj').innerHTML = '<p class="empty">Cargando la bandeja…</p>';
     return api({ action: 'adminInboxList' }).then(function (res) {
       if (!res || !res.ok) { if (!state.bj) $('tab-bj').innerHTML = '<p class="empty">' + esc(srvErr(res, 'No se pudo cargar la bandeja')) + '</p>'; return; }
@@ -650,7 +650,7 @@
   }
   function renderBj() {
     var el = $('tab-bj'); if (!el) return;
-    if (!v39()) { el.innerHTML = ''; return; }
+    if (!v40()) { el.innerHTML = ''; return; }
     if (!state.bj) { el.innerHTML = '<p class="empty">Cargando la bandeja…</p>'; return; }
     var b = state.bj, c = b.cfg || {}, ai = state.rep.ai || {};
     var h = '<div class="card bjhead"><h2 style="margin:0 0 4px">Bandeja de documentos</h2>'
@@ -727,7 +727,7 @@
   }
   /** Formulario de registro con lo leído por la IA; se revisa y se guarda como gasto (queda «por revisar» como cualquier otro). */
   function bjRegister(it) {
-    var m = state.rep.meta; if (!m || !m.persons) { toast('Falta la versión 39 del servidor.'); return; }
+    var m = state.rep.meta; if (!m || !m.persons) { toast('Falta la versión 40 del servidor.'); return; }
     var r = bjRead(it), ivas = Array.isArray(r.iva) ? r.iva.filter(function (x) { return x && x.tipo != null; }) : [];
     var multi = ivas.length > 1, rate = ivas.length === 1 ? String(Number(ivas[0].tipo)) : '';
     if (rate && ['21', '10', '4', '0'].indexOf(rate) < 0) rate = '';
@@ -1505,7 +1505,7 @@
       var pres = { ok: true, items: bud.map(function (b) { return { partida: b[0], previsto: b[1], real: be[b[0]] ? be[b[0]].total : 0, dates: '', closing: '' }; }), totalPrevisto: bud.reduce(function (a, b) { return a + b[1]; }, 0) };
       /* demo: window.__mockOld = true simula el servidor antiguo (sin version ni novedades v38); window.__mockSync = true, volcado pendiente. El refresco con fresh:true tarda 600 ms, como una red real. */
       var old = !!window.__mockOld || /[?&]old=1/.test(location.search), syncP = !!window.__mockSync || /[?&]sync=1/.test(location.search); /* también ?mock=1&old=1 y ?mock=1&sync=1 */
-      var rep38 = old ? {} : { version: 39, inbox: { pending: mock.bj ? mock.bj.items.filter(function (x) { return x.status === 'Pendiente'; }).length : 4 }, reminderEmail: 'tesoreria@ejemplo.es', backupCc: mock.backupCc || '', syncPending: syncP, configSource: 'hoja', presupuesto: pres };
+      var rep38 = old ? {} : { version: 40, inbox: { pending: mock.bj ? mock.bj.items.filter(function (x) { return x.status === 'Pendiente'; }).length : 4 }, reminderEmail: 'tesoreria@ejemplo.es', backupCc: mock.backupCc || '', syncPending: syncP, configSource: 'hoja', presupuesto: pres };
       var wrap = function (o) { return b.fresh ? new Promise(function (res) { setTimeout(function () { res(Object.assign({ ok: true }, o)); }, 600); }) : ok(o); };
       return wrap(Object.assign(rep38, { generated: stamp(), cached: !b.fresh,
         byEvent: Object.keys(be).map(function (k) { return be[k]; }),
