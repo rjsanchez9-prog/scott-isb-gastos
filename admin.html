@@ -133,6 +133,22 @@
       /* con el visor abierto no cabe todo: se esconde la columna de liquidación y la tabla conserva su sitio */
       body.viewer-open .revgrid{grid-template-columns:250px minmax(0,1fr)}body.viewer-open #revRight{display:none}
     }
+    /* v39: Bandeja de documentos */
+    .bjtop{display:flex;gap:12px;align-items:flex-start}.bjtx{flex:1;min-width:0}
+    .bjth{width:64px;height:64px;flex:0 0 64px}
+    .bjh{display:flex;justify-content:space-between;gap:10px;align-items:baseline;overflow-wrap:anywhere}.bjamt{font-weight:800;white-space:nowrap;font-size:18px}
+    .bjfl{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}
+    .bjf{font-size:13px;line-height:1.35;padding:6px 10px;border-radius:10px;border:1px solid var(--line);color:var(--muted)}
+    .bjf.warn{color:var(--warn);border-color:var(--warn);background:rgba(255,214,110,.08)}
+    .bjf.bad{color:var(--danger);border-color:var(--danger);background:rgba(239,139,131,.1);font-weight:700}
+    .bjc.bjbad{border-color:var(--danger)}
+    .bjmore{position:relative;display:inline-block}.bjmore>summary{list-style:none;cursor:pointer}.bjmore>summary::-webkit-details-marker{display:none}
+    .bjmenu{position:absolute;z-index:5;left:0;top:calc(100% + 4px);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;display:grid;gap:2px;min-width:230px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+    .bjmenu .abtn{justify-content:flex-start;text-align:left;width:100%}
+    @media (max-width:430px){.tab{padding:0 3px;font-size:12px}.tab span{font-size:11px}}
+    .fixbox p a{color:var(--brand-light);font-weight:700}
+    .bjup{cursor:pointer}.bjsec{margin:16px 4px 8px;font-size:15px;color:var(--muted)}
+    .bjdone summary{cursor:pointer}.bjdl{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:10px}.bjd{border-top:1px solid var(--line);padding-top:10px;overflow-wrap:anywhere}
   </style>
 </head>
 <body>
@@ -142,6 +158,7 @@
   </header>
   <nav id="tabs" class="tabs" hidden>
     <button class="tab active" data-tab="rev" type="button">Revisar <span id="nRev"></span></button>
+    <button class="tab" data-tab="bj" type="button" hidden>Bandeja <span id="nBj"></span></button>
     <button class="tab" data-tab="liq" type="button">Liquidar</button>
     <button class="tab" data-tab="his" type="button">Histórico</button>
     <button class="tab" data-tab="imp" type="button">Impuestos</button>
@@ -161,6 +178,7 @@
     </section>
     <section id="appView" hidden>
       <div id="tab-rev"></div>
+      <div id="tab-bj" hidden></div>
       <div id="tab-liq" hidden></div>
       <div id="tab-his" hidden></div>
       <div id="tab-imp" hidden></div>

@@ -97,7 +97,7 @@
   /** keepRemembered = cierre por inactividad: se conserva la clave «recordada en este dispositivo» (localStorage); solo se olvida la de la sesión. */
   function logout(msg, keepRemembered) {
     clearTimeout(state.idle); clearTimeout(state.idleWarn);
-    state.key = ''; state.rep = null; state.hist = null; state.rf = newF(); state.hf = newF(); state.sel = {}; state.frow = ''; state.defer = {}; closeFix(); closeViewer();
+    state.key = ''; state.rep = null; state.hist = null; state.bj = null; state.rf = newF(); state.hf = newF(); state.sel = {}; state.frow = ''; state.defer = {}; closeFix(); closeViewer();
     try { sessionStorage.removeItem('ga.k'); if (!keepRemembered) localStorage.removeItem('ga.k'); } catch (e) {}
     var aik = $('aiKey'); if (aik) aik.value = '';
     $('appView').hidden = true; $('tabs').hidden = true; $('logout').hidden = true; $('loginView').hidden = false; $('key').value = ''; paintDataState();
@@ -147,7 +147,7 @@
   }
   /** ¿Hay un campo de texto con el foco dentro de la pestaña? (entonces no se vuelve a dibujar: se perdería lo escrito). */
   function editingIn(tabId) { var a = document.activeElement, box = $(tabId); return !!(a && box && box.contains(a) && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && ['checkbox', 'radio', 'button', 'file'].indexOf(a.type) < 0))); }
-  var RENDER = { rev: function () { renderRev(); }, liq: function () { if (!state.wide) renderLiq(); }, imp: renderImp, mas: renderMas };
+  var RENDER = { bj: function () { renderBj(); }, rev: function () { renderRev(); }, liq: function () { if (!state.wide) renderLiq(); }, imp: renderImp, mas: renderMas };
   /** Vuelve a dibujar todo salvo las pestañas donde el usuario está escribiendo: esas se posponen hasta que el campo pierda el foco o se cambie de pestaña. */
   function renderSmart() {
     Object.keys(RENDER).forEach(function (t) { if (editingIn('tab-' + t)) state.defer[t] = true; else { state.defer[t] = false; RENDER[t](); } });
@@ -170,10 +170,12 @@
     /* En pantalla ancha la liquidación vive en la columna derecha de Revisar. */
     if (t === 'liq' && state.wide) { selectTab('rev'); var rr = $('revRight'); if (rr) rr.scrollIntoView({ block: 'start' }); return; }
     flushDeferred(true);
-    state.tab = t; ['rev', 'liq', 'his', 'imp', 'mas'].forEach(function (x) { $('tab-' + x).hidden = x !== t; });
+    state.tab = t; ['rev', 'bj', 'liq', 'his', 'imp', 'mas'].forEach(function (x) { $('tab-' + x).hidden = x !== t; });
     Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) { b.classList.toggle('active', b.dataset.tab === t); });
+    var at = document.querySelector('.tab.active'); if (at && at.scrollIntoView) try { at.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
     window.scrollTo(0, 0); touch();
     if (t === 'his') loadHist();
+    if (t === 'bj') loadBj();
   }
   /* Cambio de ancho (375 → 1440 px o al revés): se vuelve a dibujar con la otra disposición. */
   function onWide(m) {
@@ -595,6 +597,186 @@
     if (!hit) (r.pending || []).forEach(function (p) { p.items.forEach(function (i) { if (i.id === id) hit = Object.assign({ person: p.person }, i); }); });
     if (!hit && state.hist) hit = state.hist.items.filter(function (x) { return x.id === id; })[0];
     return hit || null;
+  }
+
+
+  /* ---------- pestaña Bandeja (v39): documentos que llegan por correo (etiqueta de Gmail) o subidos aquí, leídos por la IA, para registrar o descartar ---------- */
+  function v39() { return !!(state.rep && Number(state.rep.version) >= 39); }
+  function paintBjTab() {
+    var b = document.querySelector('.tab[data-tab="bj"]'); if (!b) return;
+    b.hidden = !v39();
+    var n = state.bj ? state.bj.pending.length : (state.rep && state.rep.inbox ? Number(state.rep.inbox.pending) || 0 : 0);
+    $('nBj').textContent = n ? '(' + n + ')' : '';
+    if (!v39() && state.tab === 'bj') selectTab('rev');
+  }
+  function loadBj(quiet) {
+    if (!v39()) return Promise.resolve();
+    if (!quiet && !state.bj) $('tab-bj').innerHTML = '<p class="empty">Cargando la bandeja…</p>';
+    return api({ action: 'adminInboxList' }).then(function (res) {
+      if (!res || !res.ok) { if (!state.bj) $('tab-bj').innerHTML = '<p class="empty">' + esc(srvErr(res, 'No se pudo cargar la bandeja')) + '</p>'; return; }
+      state.bj = res; paintBjTab(); if (state.tab === 'bj' && !editingIn('tab-bj')) renderBj();
+    });
+  }
+  var BJ_ST = { 'Registrado': 'paid', 'Descartado': '', 'Excel 2026': 'local', 'Factura emitida': 'local', 'Sin adjunto': 'pend' };
+  function bjRead(it) { return it.read || {}; }
+  function bjTitle(it) { var r = bjRead(it); return r.proveedor || it.name || it.subject || 'Documento'; }
+  function bjCard(it) {
+    var r = bjRead(it), did = driveId(it.url), cached = did ? thGet(did) : '';
+    var th = it.url ? '<a class="th tha bjth" href="' + esc(it.url) + '" target="_blank" rel="noopener" aria-label="Abrir el documento en Drive"' + (did && v38() && cached !== 'fail' ? ' data-th="' + esc(did) + '" data-url="' + esc(it.url) + '"' : '') + '>' + (cached && cached !== 'fail' ? '<img alt="" src="' + esc(cached) + '">' : ICO_DOC) + '</a>' : '';
+    var line2 = [r.tipoDocumento, r.numeroDocumento ? 'nº ' + r.numeroDocumento : '', r.nifEmisor ? 'NIF ' + r.nifEmisor : '', r.concepto].filter(Boolean).map(esc).join(' · ');
+    var src = it.origin === 'Correo' ? 'Correo de ' + esc(it.from || '¿?') + (it.subject ? ' · «' + esc(it.subject) + '»' : '') : 'Subido desde administración';
+    var flags = (it.flags || []).map(function (f) { return '<li class="bjf ' + esc(f.k) + '">' + esc(f.t) + '</li>'; }).join('');
+    var hasBad = (it.flags || []).some(function (f) { return f.k === 'bad'; });
+    return '<div class="card bjc' + (hasBad ? ' bjbad' : '') + '" data-bj="' + esc(it.id) + '"><div class="bjtop">' + th + '<div class="bjtx">'
+      + '<div class="bjh"><b>' + esc(bjTitle(it)) + '</b>' + (r.total != null ? '<span class="bjamt">' + fmt(r.total) + (r.moneda && r.moneda !== 'EUR' ? ' ' + esc(r.moneda) : ' €') + '</span>' : '') + '</div>'
+      + '<div class="muted small" style="margin:2px 0">' + (r.fecha || r.fechaLeida ? esc(dmy(r.fecha || r.fechaLeida)) + (line2 ? ' · ' : '') : '') + line2 + '</div>'
+      + '<div class="muted small" style="margin:2px 0">' + src + ' · llegó ' + esc(dmy(it.arrived, true)) + '</div></div></div>'
+      + (flags ? '<ul class="bjfl">' + flags + '</ul>' : '')
+      + '<div class="acts"><button class="abtn go" data-bjact="reg" type="button">Registrar gasto</button><button class="abtn link" data-bjact="dis" type="button">Descartar</button>'
+      + '<details class="bjmore"><summary class="abtn link">Más</summary><div class="bjmenu">'
+      + '<button class="abtn link" data-bjact="x26" type="button">Lo paso al Excel 2026</button><button class="abtn link" data-bjact="emi" type="button">Es una factura emitida</button>'
+      + (!it.read ? '' : '<button class="abtn link" data-bjact="read" type="button">Volver a leer con la IA</button>')
+      + (it.mailUrl ? '<a class="abtn link" href="' + esc(it.mailUrl) + '" target="_blank" rel="noopener">Ver el correo</a>' : '')
+      + (it.url ? '<a class="abtn link" href="' + esc(it.url) + '" target="_blank" rel="noopener">Abrir en Drive</a>' : '') + '</div></details>'
+      + (!it.read ? '<button class="abtn link" data-bjact="read" type="button">Leer con la IA</button>' : '') + '</div></div>';
+  }
+  function bjDone(it) {
+    var undo = it.status !== 'Registrado' && it.status !== 'Sin adjunto';
+    return '<li class="bjd"><span class="pill ' + (BJ_ST[it.status] || '') + '">' + esc(it.status) + '</span> <b>' + esc(bjTitle(it)) + '</b>'
+      + (it.read && it.read.total != null ? ' · ' + fmt(it.read.total) + ' €' : '') + (it.expense ? ' · gasto ' + esc(it.expense) : '')
+      + '<div class="muted small" style="margin:2px 0">' + (it.origin === 'Correo' ? esc(it.from || '') + (it.subject ? ' · «' + esc(it.subject) + '»' : '') : 'Subido') + (it.note ? ' · ' + esc(it.note) : '') + (it.resolved ? ' · ' + esc(dmy(it.resolved, true)) : '') + '</div>'
+      + '<div class="acts" style="margin-top:4px">' + (it.mailUrl ? '<a class="abtn link xs" href="' + esc(it.mailUrl) + '" target="_blank" rel="noopener">Ver el correo</a>' : '') + (it.url ? '<a class="abtn link xs" href="' + esc(it.url) + '" target="_blank" rel="noopener">Abrir en Drive</a>' : '')
+      + (undo ? '<button class="abtn link xs" data-bjundo="' + esc(it.id) + '" type="button">Devolver a pendientes</button>' : '') + '</div></li>';
+  }
+  function renderBj() {
+    var el = $('tab-bj'); if (!el) return;
+    if (!v39()) { el.innerHTML = ''; return; }
+    if (!state.bj) { el.innerHTML = '<p class="empty">Cargando la bandeja…</p>'; return; }
+    var b = state.bj, c = b.cfg || {}, ai = state.rep.ai || {};
+    var h = '<div class="card bjhead"><h2 style="margin:0 0 4px">Bandeja de documentos</h2>'
+      + '<p class="muted small">Llegan aquí los PDF y fotos de los correos con la etiqueta <b>«' + esc(c.label || '') + '»</b> de Gmail y lo que subas desde aquí. La IA los lee y avisa de lo importante; tú decides si se registran como gasto. No se borra nada.</p>'
+      + '<p class="muted small" style="margin:0 0 8px">Lectura automática del correo (cada hora): <b>' + (c.on ? 'activada' : 'apagada') + '</b>' + (c.last ? ' · última revisión ' + esc(dmy(c.last, true)) : '') + (ai.enabled ? '' : ' · <span class="aiwarn" style="color:var(--warn)">la lectura con IA está apagada: los documentos entran sin leer</span>') + '</p>'
+      + '<div class="acts"><button id="bjScan" class="abtn go" type="button">Revisar el correo ahora</button><label class="abtn link bjup">Subir documentos<input id="bjFile" type="file" accept="application/pdf,image/jpeg,image/png" multiple hidden></label>'
+      + '<button id="bjAuto" class="abtn link" type="button">' + (c.on ? 'Apagar la lectura automática' : 'Activar la lectura automática') + '</button></div><div id="bjMsg" class="msg"></div></div>';
+    h += b.pending.length ? '<h3 class="bjsec">Pendientes (' + b.pending.length + ')</h3>' + b.pending.map(bjCard).join('') : '<p class="empty">No hay documentos pendientes.</p>';
+    if (b.done.length) h += '<details class="card bjdone"' + (state.bjDoneOpen ? ' open' : '') + '><summary><b>Resueltos recientes (' + b.done.length + ')</b></summary><ul class="bjdl">' + b.done.map(bjDone).join('') + '</ul></details>';
+    el.innerHTML = h;
+    thObserve(el);
+    $('bjScan').addEventListener('click', bjScan);
+    $('bjFile').addEventListener('change', function () { bjUpload(this.files); this.value = ''; });
+    $('bjAuto').addEventListener('click', function () {
+      busy(true, 'Guardando…'); touch();
+      api({ action: 'adminInboxConfig', on: !c.on }).then(function (res) {
+        busy(false);
+        if (!res || !res.ok) { msg('bjMsg', srvErr(res, 'No se pudo cambiar'), false); return; }
+        b.cfg = res.cfg; renderBj(); toast(res.cfg.on ? 'Lectura automática activada: el correo se revisa cada hora.' : 'Lectura automática apagada.');
+      });
+    });
+    var dd = el.querySelector('.bjdone'); if (dd) dd.addEventListener('toggle', function () { state.bjDoneOpen = dd.open; });
+    Array.prototype.forEach.call(el.querySelectorAll('[data-bjundo]'), function (bt) { bt.addEventListener('click', function () { bjResolve(bt.dataset.bjundo, 'Pendiente', '', 'Devuelto a pendientes.'); }); });
+    Array.prototype.forEach.call(el.querySelectorAll('.bjc'), function (card) {
+      var id = card.dataset.bj, it = b.pending.filter(function (x) { return x.id === id; })[0];
+      Array.prototype.forEach.call(card.querySelectorAll('[data-bjact]'), function (bt) {
+        bt.addEventListener('click', function () {
+          var a = bt.dataset.bjact; touch();
+          if (a === 'reg') bjRegister(it);
+          else if (a === 'dis') openReason({ title: 'Descartar documento', ok: 'Sí, descartar', ph: 'ej. no es del equipo, publicidad, ya registrada',
+            intro: '<p class="muted small" style="margin:0 0 8px"><b>' + esc(bjTitle(it)) + '</b></p><p class="muted small">Sale de pendientes y queda en «Resueltos» con tu motivo (puedes devolverlo). El archivo sigue en Drive.</p>',
+            call: function (why) { return { action: 'adminInboxResolve', id: id, status: 'Descartado', note: why }; },
+            after: function () { bjAfter('Documento descartado.'); } });
+          else if (a === 'x26') bjResolve(id, 'Excel 2026', 'Pasa al Excel IVA 2026', 'Marcado para el Excel IVA 2026: apúntalo allí.');
+          else if (a === 'emi') bjResolve(id, 'Factura emitida', 'Factura emitida por el club', 'Marcado como factura emitida: si falta, regístrala en Impuestos.');
+          else if (a === 'read') { busy(true, 'Leyendo con la IA…'); api({ action: 'adminInboxRead', id: id }).then(function (res) { busy(false); if (!res || !res.ok) { toast(srvErr(res, 'No se pudo leer')); return; } bjAfter('Documento leído.'); }); }
+        });
+      });
+    });
+  }
+  function bjAfter(t) { busy(true, 'Actualizando…'); return loadBj(true).then(function () { busy(false); renderBj(); refreshBg(); if (t) toast(t); }); }
+  function bjResolve(id, st, note, t) {
+    busy(true, 'Guardando…'); touch();
+    api({ action: 'adminInboxResolve', id: id, status: st, note: note }).then(function (res) { busy(false); if (!res || !res.ok) { toast(srvErr(res, 'No se pudo guardar')); return; } bjAfter(t); });
+  }
+  /** Revisa el correo por tandas (el servidor para a los ~40 s y dice more:true). */
+  function bjScan() {
+    var added = 0, rep = 0, round = 0;
+    busy(true, 'Revisando el correo…'); touch();
+    (function step() {
+      api({ action: 'adminInboxScan' }).then(function (res) {
+        if (!res || !res.ok) { busy(false); msg('bjMsg', srvErr(res, 'No se pudo revisar el correo'), false); return; }
+        added += res.added || 0; rep += res.repeated || 0; round++;
+        if (res.created) { busy(false); msg('bjMsg', res.message, true); bjAfter(); return; }
+        if (res.more && round < 8) { $('busyText').textContent = 'Revisando el correo… ' + added + ' documento' + (added === 1 ? '' : 's') + ' nuevo' + (added === 1 ? '' : 's'); step(); return; }
+        busy(false); bjAfter(added ? added + ' documento' + (added === 1 ? '' : 's') + ' nuevo' + (added === 1 ? '' : 's') + ' en la bandeja.' + (res.more ? ' Quedan más: vuelve a pulsar.' : '') : 'No hay documentos nuevos en el correo.' + (rep ? ' (' + rep + ' repetido' + (rep === 1 ? '' : 's') + ')' : ''));
+      });
+    })();
+  }
+  function bjUpload(fl) {
+    fl = Array.prototype.slice.call(fl || []); if (!fl.length) return;
+    if (fl.length > 8) { msg('bjMsg', 'Sube como mucho 8 archivos a la vez.', false); return; }
+    var big = fl.filter(function (f) { return f.size > 10 * 1024 * 1024; })[0]; if (big) { msg('bjMsg', 'Pesa más de 10 MB: ' + big.name, false); return; }
+    busy(true, 'Subiendo y leyendo ' + fl.length + ' documento' + (fl.length > 1 ? 's' : '') + '…'); touch();
+    Promise.all(fl.map(function (f) { return new Promise(function (ok) { var fr = new FileReader(); fr.onload = function () { ok({ name: f.name, mime: f.type, base64: String(fr.result).split(',')[1] }); }; fr.onerror = function () { ok(null); }; fr.readAsDataURL(f); }); })).then(function (arr) {
+      if (arr.some(function (x) { return !x; })) { busy(false); msg('bjMsg', 'No se pudo leer algún archivo.', false); return; }
+      api({ action: 'adminInboxUpload', files: arr }).then(function (res) {
+        busy(false);
+        if (!res || !res.ok) { msg('bjMsg', srvErr(res, 'No se pudo subir'), false); return; }
+        var rp = res.files.filter(function (x) { return x.repeated; }).length;
+        bjAfter((res.files.length - rp) + ' documento' + (res.files.length - rp === 1 ? '' : 's') + ' en la bandeja.' + (rp ? ' ' + rp + ' ya estaba' + (rp > 1 ? 'n' : '') + '.' : ''));
+      });
+    });
+  }
+  /** Formulario de registro con lo leído por la IA; se revisa y se guarda como gasto (queda «por revisar» como cualquier otro). */
+  function bjRegister(it) {
+    var m = state.rep.meta; if (!m || !m.persons) { toast('Falta la versión 39 del servidor.'); return; }
+    var r = bjRead(it), ivas = Array.isArray(r.iva) ? r.iva.filter(function (x) { return x && x.tipo != null; }) : [];
+    var multi = ivas.length > 1, rate = ivas.length === 1 ? String(Number(ivas[0].tipo)) : '';
+    if (rate && ['21', '10', '4', '0'].indexOf(rate) < 0) rate = '';
+    var sel = function (id, opts, cur, blank) { return '<select id="' + id + '">' + (blank ? '<option value="">' + blank + '</option>' : '') + opts.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(cur) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select>'; };
+    var con = m.concepts.indexOf(r.concepto) >= 0 ? r.concepto : '', dt = m.docTypes.indexOf(r.tipoDocumento) >= 0 ? r.tipoDocumento : m.docTypes[0];
+    var club = r.aNombreDelClub === true ? 'Sí' : (r.aNombreDelClub === false ? 'No' : '');
+    var fecha = r.fecha || r.fechaLeida || '';
+    var ivaHtml = multi ? '<div class="muted small" style="margin:0">Varios tipos de IVA: ' + ivas.map(function (x) { return esc(x.tipo) + ' % (base ' + fmt(x.base) + ' €, cuota ' + fmt(x.cuota) + ' €)'; }).join(' · ') + '. Se guardan tal cual; si no cuadran con el total, el servidor lo dirá.</div>'
+      : '<label>IVA' + sel('bjIva', [['21', '21 %'], ['10', '10 %'], ['4', '4 %'], ['0', '0 %']], rate, rate ? '' : 'Elegir…') + '</label>';
+    var warn = (it.flags || []).filter(function (f) { return f.k !== 'info'; }).map(function (f) { return '<li class="bjf ' + esc(f.k) + '">' + esc(f.t) + '</li>'; }).join('');
+    var h = '<p class="muted small" style="margin:0 0 8px"><b>' + esc(bjTitle(it)) + '</b>' + (it.url ? ' · <a href="' + esc(it.url) + '" target="_blank" rel="noopener">ver el documento</a>' : '') + '</p>'
+      + (warn ? '<ul class="bjfl">' + warn + '</ul>' : '')
+      + '<div class="frm"><label>¿Quién lo pagó?' + sel('bjPer', m.persons.map(function (p) { return [p, p]; }), 'Tarjeta empresa') + '</label>'
+      + '<label>Evento' + sel('bjEv', m.events.map(function (e) { return [e.id, e.label]; }), '', 'Elegir…') + '</label>'
+      + '<label>Concepto' + sel('bjCon', m.concepts.map(function (c) { return [c, c]; }), con, con ? '' : 'Elegir…') + '</label>'
+      + '<div class="row"><label>Fecha<input id="bjDate" type="date" value="' + esc(fecha) + '"></label><label>Importe total (€)<input id="bjAmt" type="text" inputmode="decimal" value="' + esc(r.total != null ? String(r.total).replace('.', ',') : '') + '"></label></div>'
+      + '<div class="row"><label>Proveedor<input id="bjSup" type="text" value="' + esc(r.proveedor || '') + '"></label><label>Nº documento<input id="bjNum" type="text" value="' + esc(r.numeroDocumento || '') + '"></label></div>'
+      + '<div class="row"><label>NIF del emisor<input id="bjNif" type="text" value="' + esc(r.nifEmisor || '') + '"></label>' + ivaHtml + '</div>'
+      + '<label>Tipo de documento' + sel('bjDt', m.docTypes.map(function (d) { return [d, d]; }), dt) + '</label>'
+      + '<label>Factura a nombre del club' + sel('bjClub', [['Sí', 'Sí'], ['No', 'No']], club, club ? '' : 'Elegir…') + '</label>'
+      + '<label id="bjIrW"' + (con === m.honorarios ? '' : ' hidden') + '>Retención IRPF (%)<input id="bjIr" type="text" inputmode="decimal" value="0"></label>'
+      + '<label>Notas<input id="bjNotes" type="text" maxlength="200" value="' + esc(r.notas || '') + '"></label></div>'
+      + '<p class="muted small">Se crea el gasto con este documento adjunto y queda <b>por revisar</b>, como cualquier otro. Revisa sobre todo el evento, el concepto y quién lo pagó.</p>'
+      + '<div class="acts"><button id="bjSave" class="abtn go" type="button">Registrar gasto</button><button id="bjCancel" class="abtn link" type="button">Cancelar</button></div><div id="bjFMsg" class="msg"></div>';
+    $('fixTitle').textContent = 'Registrar gasto desde la bandeja';
+    $('fixBody').innerHTML = h; openModal();
+    $('bjCon').addEventListener('change', function () { $('bjIrW').hidden = $('bjCon').value !== m.honorarios; });
+    $('bjCancel').addEventListener('click', closeFix);
+    $('bjSave').addEventListener('click', function () { bjSave(it, m, multi, ivas, false); });
+  }
+  function bjSave(it, m, multi, ivas, force) {
+    var amt = num($('bjAmt').value), f = function (t) { msg('bjFMsg', t, false); };
+    if (!$('bjEv').value) return f('Elige el evento.');
+    if (!$('bjCon').value) return f('Elige el concepto.');
+    if (!$('bjDate').value) return f('Escribe la fecha.');
+    if (isNaN(amt) || amt <= 0) return f('Escribe un importe válido.');
+    if (!multi && !$('bjIva').value) return f('Elige el tipo de IVA.');
+    if (!$('bjClub').value) return f('Indica si la factura está a nombre del club.');
+    var data = { person: $('bjPer').value, eventId: $('bjEv').value, concept: $('bjCon').value, date: $('bjDate').value, amount: amt, supplier: $('bjSup').value.trim(), docNumber: $('bjNum').value.trim(), nif: $('bjNif').value.trim(),
+      docType: $('bjDt').value, inClub: $('bjClub').value, notes: $('bjNotes').value.trim(), ivaRate: multi ? 'multi' : $('bjIva').value };
+    if (multi) data.ivaBreakdown = ivas.map(function (x) { return { r: Number(x.tipo), b: Number(x.base), c: Number(x.cuota) }; });
+    if (data.concept === m.honorarios) { var ir = num($('bjIr').value); if (isNaN(ir)) return f('Escribe la retención de IRPF (0 si no lleva).'); data.irpfRate = ir; }
+    busy(true, 'Registrando…'); touch();
+    api({ action: 'adminInboxRegister', id: it.id, data: data, force: force === true }).then(function (res) {
+      busy(false);
+      if (res && res.duplicate && !force && /^Ya hay un gasto de/.test(String(res.message || ''))) { if (window.confirm(res.message + '\n\n¿Registrarlo igualmente?')) bjSave(it, m, multi, ivas, true); return; }
+      if (!res || !res.ok) { msg('bjFMsg', res && res.duplicate ? res.message : srvErr(res, 'No se pudo registrar'), false); return; }
+      closeFix(); state.hist = null; bjAfter('Gasto ' + res.id + ' registrado: ya está en «Revisar».');
+    });
   }
 
   /* ---------- corregir un gasto (el original queda anulado con el motivo; se crea otro con los datos corregidos) ---------- */
@@ -1200,7 +1382,7 @@
       });
     });
   }
-  function renderAll() { state.frow = ''; renderRev(); if (!state.wide) renderLiq(); else $('tab-liq').innerHTML = '<p class="empty">En pantalla ancha, la liquidación está en la columna derecha de Revisar.</p>'; renderImp(); renderMas(); if (state.tab === 'his') loadHist(); }
+  function renderAll() { state.frow = ''; renderRev(); if (!state.wide) renderLiq(); else $('tab-liq').innerHTML = '<p class="empty">En pantalla ancha, la liquidación está en la columna derecha de Revisar.</p>'; renderImp(); renderMas(); if (state.tab !== 'bj') state.bj = null; paintBjTab(); if (state.tab === 'bj') renderBj(); if (state.tab === 'his') loadHist(); }
 
   /* ---------- teclado (solo escritorio) ---------- */
   function isTyping(t) { return !!(t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || (t.tagName === 'INPUT' && ['checkbox', 'radio', 'button', 'file', 'range'].indexOf(t.type) < 0))); }
@@ -1243,7 +1425,7 @@
   function mockApi(b) {
     var LT = 'Leyenda de Tartessos · 21–24 ene', ME = 'Mediterranean Epic · 4 feb';
     var META = { concepts: ['Vuelos/Barco', 'Diésel', 'Peajes/Parking', 'Comida', 'Supermercado', 'Hotel/Apartamentos', 'Coche de alquiler', 'Material/Recambios', 'Inscripciones', 'Media/Filmaker', 'Licencias/Federación', 'Gestoría/Bancos', 'Social media', 'Extras', 'Otros', 'Honorarios profesionales'],
-      events: [{ id: 'leyenda', label: LT }, { id: 'medepic', label: ME }, { id: 'abr', label: 'Andalucía Bike Race · 22–27 feb' }, { id: 'general', label: 'Gastos generales del equipo (sin evento)' }], docTypes: ['Factura completa', 'Ticket / factura simplificada'], honorarios: 'Honorarios profesionales' };
+      events: [{ id: 'leyenda', label: LT }, { id: 'medepic', label: ME }, { id: 'abr', label: 'Andalucía Bike Race · 22–27 feb' }, { id: 'general', label: 'Gastos generales del equipo (sin evento)' }], docTypes: ['Factura completa', 'Ticket / factura simplificada'], honorarios: 'Honorarios profesionales', persons: ['Tarjeta empresa', 'Proveedor (pago por transferencia del club)', 'José María Sánchez', 'Alberto Barroso', 'Luis Pérez'] };
     function R(id, person, date, ev, concept, supplier, amount, status, review, extra) {
       var e = META.events.filter(function (x) { return x.label === ev; })[0];
       return Object.assign({ id: id, person: person, date: date, event: ev, eventId: e ? e.id : '', concept: concept, supplier: supplier, docType: 'Ticket / factura simplificada', docNumber: '', amount: amount, net: amount, status: status, review: review, reviewNote: '', files: '', nif: '', ivaRate: '21', inClub: 'No', irpfRate: 0, notes: '', paidOn: '', voidNote: '', origin: 'App' }, extra || {});
@@ -1276,6 +1458,35 @@
         { key: 'sinIva', label: 'Gastos sin tipo de IVA', n: 0, blocks: false }, { key: 'sinNif', label: 'Facturas completas sin NIF', n: 0, blocks: true },
         { key: 'noTermina', label: 'El trimestre aún no ha terminado', n: 1, blocks: false }];
     }
+    if (/^adminInbox/.test(b.action)) {
+      if (!mock.bj) mock.bj = { cfg: { label: 'Facturas SCOTT-ISB', on: false, last: '2026-12-15 09:00' }, items: [
+        { id: 'B1', arrived: '2026-12-15 08:12', origin: 'Correo', from: 'Hotel Sol <facturas@hotelsol.es>', subject: 'Su factura F-900', url: 'https://drive.google.com/file/d/1DemoHotelSol0001/view', status: 'Pendiente', mailUrl: 'https://mail.google.com/mail/u/0/#all/demo1',
+          read: { legible: true, tipoDocumento: 'Factura completa', proveedor: 'Hotel Sol SL', nifEmisor: 'B19790278', numeroDocumento: 'F-900', fecha: '2027-01-21', total: 242, moneda: 'EUR', iva: [{ tipo: 10, base: 220, cuota: 22 }], aNombreDelClub: true, concepto: 'Hotel/Apartamentos', notas: '2 habitaciones, 1 noche', dudas: [] }, flags: [] },
+        { id: 'B2', arrived: '2026-12-14 19:40', origin: 'Correo', from: 'Anthropic <invoice@stripe.com>', subject: 'Your receipt', url: 'https://drive.google.com/file/d/1DemoAnthropic01/view', status: 'Pendiente', mailUrl: 'https://mail.google.com/mail/u/0/#all/demo2',
+          read: { legible: true, tipoDocumento: 'Factura completa', proveedor: 'Anthropic Ireland Ltd', nifEmisor: 'IE3668997OH', numeroDocumento: '2611-0042', fecha: '2026-11-30', total: 21.78, moneda: 'EUR', iva: [{ tipo: 21, base: 18, cuota: 3.78 }], aNombreDelClub: false, concepto: 'Social media', notas: '', dudas: [] },
+          flags: [{ k: 'warn', t: 'Fecha de 2026: va al Excel IVA 2026, no a la plataforma 2027' }, { k: 'warn', t: 'Emisor extranjero: IVA no deducible (el total es gasto)' }, { k: 'warn', t: 'No está a nombre del club: su IVA no es deducible' }] },
+        { id: 'B3', arrived: '2026-12-14 11:02', origin: 'Subida', from: 'Administración', subject: '', url: 'https://drive.google.com/file/d/1DemoBikeCenter01/view', status: 'Pendiente', mailUrl: '',
+          read: { legible: true, tipoDocumento: 'Factura completa', proveedor: 'Bike Center', nifEmisor: 'B19790278', numeroDocumento: 'B-77', fecha: '2026-11-25', total: 312.9, moneda: 'EUR', iva: [{ tipo: 21, base: 258.6, cuota: 54.3 }], aNombreDelClub: true, concepto: 'Material/Recambios', notas: '', dudas: [] },
+          flags: [{ k: 'bad', t: 'Ya registrada: A4 (Luis Pérez)' }, { k: 'warn', t: 'Fecha de 2026: va al Excel IVA 2026, no a la plataforma 2027' }] },
+        { id: 'B4', arrived: '2026-12-13 10:00', origin: 'Correo', from: 'Club <club@ejemplo.es>', subject: 'Factura patrocinio', url: 'https://drive.google.com/file/d/1DemoEmitida001/view', status: 'Pendiente', mailUrl: 'https://mail.google.com/mail/u/0/#all/demo4', read: null,
+          flags: [{ k: 'info', t: 'Sin lectura automática: tope diario alcanzado' }] },
+        { id: 'B0', arrived: '2026-12-12 10:00', origin: 'Correo', from: 'Ryanair <x@ryanair.com>', subject: 'Tu reserva', url: '', status: 'Sin adjunto', note: 'El correo no trae PDF ni foto: si la factura va en un enlace, descárgala y súbela aquí', mailUrl: 'https://mail.google.com/mail/u/0/#all/demo0', read: null, flags: [] }] };
+      var BJ = mock.bj, bj = function (id) { return BJ.items.filter(function (x) { return x.id === id; })[0]; };
+      if (b.action === 'adminInboxList') return ok({ pending: BJ.items.filter(function (x) { return x.status === 'Pendiente'; }), done: BJ.items.filter(function (x) { return x.status !== 'Pendiente'; }).reverse(), cfg: BJ.cfg });
+      if (b.action === 'adminInboxScan') { BJ.cfg.last = stamp(); if (BJ.scanned) return ok({ added: 0, repeated: 0, more: false }); BJ.scanned = true;
+        BJ.items.unshift({ id: 'B5', arrived: stamp(), origin: 'Correo', from: 'Repsol <efactura@repsol.com>', subject: 'Factura electrónica', url: 'https://drive.google.com/file/d/1DemoRepsol0001/view', status: 'Pendiente', mailUrl: 'https://mail.google.com/mail/u/0/#all/demo5',
+          read: { legible: true, tipoDocumento: 'Factura completa', proveedor: 'Repsol Comercial', nifEmisor: 'A80298839', numeroDocumento: 'R-55', fecha: '2027-01-20', total: 70.5, moneda: 'EUR', iva: [{ tipo: 21, base: 58.26, cuota: 12.24 }], aNombreDelClub: true, concepto: 'Diésel', notas: '', dudas: [] }, flags: [] });
+        return new Promise(function (res) { setTimeout(function () { res({ ok: true, added: 1, repeated: 0, more: false }); }, 700); }); }
+      if (b.action === 'adminInboxUpload') { (b.files || []).forEach(function (f) { BJ.items.unshift({ id: 'B' + (++mock.seq + 100), arrived: stamp(), origin: 'Subida', from: 'Administración', subject: '', name: f.name, url: '', status: 'Pendiente', read: null, flags: [{ k: 'info', t: 'Sin lectura automática: (demo)' }] }); }); return ok({ files: (b.files || []).map(function (f) { return { name: f.name, repeated: false }; }) }); }
+      if (b.action === 'adminInboxConfig') { if (b.on != null) BJ.cfg.on = !!b.on; return ok({ cfg: BJ.cfg }); }
+      if (b.action === 'adminInboxRead') { var rd = bj(b.id); rd.read = { legible: true, tipoDocumento: 'Factura completa', proveedor: 'C.D. Probikes Morón', nifEmisor: 'G04981965', numeroDocumento: '0001-000039', fecha: '2027-01-10', total: 1210, moneda: 'EUR', iva: [{ tipo: 21, base: 1000, cuota: 210 }], aNombreDelClub: false, concepto: '', notas: '', dudas: [] }; rd.flags = [{ k: 'bad', t: 'La ha emitido el club: es una factura EMITIDA, no un gasto' }]; return ok({ read: rd.read }); }
+      if (b.action === 'adminInboxResolve') { var rs = bj(b.id); if (!rs) return bad('Documento no encontrado'); if (b.status === 'Descartado' && !b.note) return bad('Escribe el motivo'); rs.status = b.status; rs.note = b.note || rs.note; rs.resolved = b.status === 'Pendiente' ? '' : stamp(); return ok({ id: rs.id, status: rs.status }); }
+      if (b.action === 'adminInboxRegister') { var rg = bj(b.id); if (!rg || rg.status !== 'Pendiente') return bad('Este documento ya está resuelto'); var d = b.data || {};
+        if ((rg.flags || []).some(function (f) { return /^Ya registrada/.test(f.t); })) return Promise.resolve({ ok: false, duplicate: true, message: 'Esta factura (nº ' + d.docNumber + ', NIF ' + d.nif + ') ya está registrada (A4, de Luis Pérez).' });
+        var e = META.events.filter(function (x) { return x.id === d.eventId; })[0], nid = 'N' + (++mock.seq);
+        rows.push(R(nid, d.person, d.date, e ? e.label : '', d.concept, d.supplier, Number(d.amount), d.person === 'Tarjeta empresa' ? 'No aplica' : 'Pendiente', '', { docType: d.docType, docNumber: d.docNumber, nif: d.nif, inClub: d.inClub, origin: 'Bandeja (' + rg.origin + ')', files: rg.url }));
+        rg.status = 'Registrado'; rg.expense = nid; rg.resolved = stamp(); return ok({ id: nid }); }
+    }
     if (b.action === 'adminReport') {
       var pend = {}, dl = new Date(Date.now() + 12 * 86400000), dls = new Date(dl.getTime() - dl.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
       rows.filter(function (i) { return i.status === 'Pendiente'; }).forEach(function (i) { var p = pend[i.person] = pend[i.person] || { person: i.person, total: 0, count: 0, items: [] }; p.items.push(Object.assign({}, i)); p.total += i.net; p.count++; });
@@ -1294,7 +1505,7 @@
       var pres = { ok: true, items: bud.map(function (b) { return { partida: b[0], previsto: b[1], real: be[b[0]] ? be[b[0]].total : 0, dates: '', closing: '' }; }), totalPrevisto: bud.reduce(function (a, b) { return a + b[1]; }, 0) };
       /* demo: window.__mockOld = true simula el servidor antiguo (sin version ni novedades v38); window.__mockSync = true, volcado pendiente. El refresco con fresh:true tarda 600 ms, como una red real. */
       var old = !!window.__mockOld || /[?&]old=1/.test(location.search), syncP = !!window.__mockSync || /[?&]sync=1/.test(location.search); /* también ?mock=1&old=1 y ?mock=1&sync=1 */
-      var rep38 = old ? {} : { version: 38, reminderEmail: 'tesoreria@ejemplo.es', backupCc: mock.backupCc || '', syncPending: syncP, configSource: 'hoja', presupuesto: pres };
+      var rep38 = old ? {} : { version: 39, inbox: { pending: mock.bj ? mock.bj.items.filter(function (x) { return x.status === 'Pendiente'; }).length : 4 }, reminderEmail: 'tesoreria@ejemplo.es', backupCc: mock.backupCc || '', syncPending: syncP, configSource: 'hoja', presupuesto: pres };
       var wrap = function (o) { return b.fresh ? new Promise(function (res) { setTimeout(function () { res(Object.assign({ ok: true }, o)); }, 600); }) : ok(o); };
       return wrap(Object.assign(rep38, { generated: stamp(), cached: !b.fresh,
         byEvent: Object.keys(be).map(function (k) { return be[k]; }),
