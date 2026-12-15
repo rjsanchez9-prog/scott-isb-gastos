@@ -7,15 +7,25 @@
   var MOCK = /[?&]mock=1/.test(location.search) || CFG.backendUrl === 'MOCK';
   var MAX_FILES = 4, MAX_PDF_MB = 7, BLUR_THRESHOLD = 200, TIMEOUT_MS = 60000, AI_DEBOUNCE = 900;
   var $ = function (id) { return document.getElementById(id); };
-  var state = { password: '', pins: {}, salary: false, config: null, files: [], force: false, clientId: '', offline: false, flushing: false, again: false, eventManual: false, ivaAuto: false, clubAuto: false, clubPrev: '' };
-  var ai = { seq: 0, timer: null, touched: {}, tag: {}, doubt: {}, view: 'none', data: null, filling: false }; // lectura automática del papel
+  var PW_DAYS = 30, RETRY_MIN = [1, 2, 5, 15, 60], MAX_TRIES = 6, AI_MAX_SIDE = 1600; // la clave caduca a los 30 días; la cola reintenta con espera creciente
+  var state = { password: '', pins: {}, salary: false, config: null, files: [], force: false, clientId: '', offline: false, flushing: false, again: false, eventManual: false, ivaAuto: false, clubAuto: false, clubPrev: '', pinWarned: false, pwWarned: false,
+    review: false, supAuto: false, uploading: false, sending: '', qOpen: false, updateShown: false }; // review: resumen tras la lectura · supAuto: concepto sugerido por el proveedor · sending: gasto de la cola en envío · qOpen: panel de la cola abierto
+  var ai = { seq: 0, timer: null, touched: {}, tag: {}, doubt: {}, view: 'none', data: null, filling: false, firstKey: '', read: false }; // lectura automática del papel
 
   /* ---------- utilidades ---------- */
   function toast(msg) { var t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function () { t.hidden = true; }, 4000); }
-  function busy(on, text) { $('busy').hidden = !on; if (text) $('busyText').textContent = text; }
+  function busy(on, text) { $('busy').hidden = !on; if (text) $('busyText').textContent = text; if (!on) { $('busyProg').hidden = true; $('progFill').style.width = '0%'; $('progFill').className = ''; } }
+  function busyProgress(loaded, total, saving) { // barra de subida real; al 100 % pasa a «Guardando en Drive…» con animación indeterminada
+    var p = $('busyProg'), f = $('progFill'), t = $('progText'), done = saving || (total > 0 && loaded >= total);
+    p.hidden = false;
+    if (done) { f.style.width = '100%'; f.className = 'indet'; t.textContent = 'Guardando en Drive…'; $('busyText').textContent = 'Subida completa'; return; }
+    var pc = total > 0 ? Math.min(99, Math.floor(loaded / total * 100)) : 0;
+    f.className = ''; f.style.width = pc + '%'; t.textContent = 'Subiendo ' + fmtBytes(total) + ' · ' + pc + ' %';
+  }
   function show(view) {
     ['loginView', 'formView', 'doneView', 'mineView'].forEach(function (v) { $(v).hidden = v !== view; });
     $('logout').hidden = view === 'loginView'; $('tabs').hidden = view === 'loginView';
+    if (view === 'loginView') { $('queueChip').hidden = true; $('queueBanner').hidden = true; state.qOpen = false; }
     $('tabUpload').classList.toggle('active', view !== 'mineView'); $('tabMine').classList.toggle('active', view === 'mineView');
     window.scrollTo(0, 0);
   }
@@ -34,11 +44,68 @@
   function uuid() { return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) { var r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); }); }
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
-  function savedPassword() { try { return localStorage.getItem('gx.pw') || sessionStorage.getItem('gx.pw') || ''; } catch (e) { return ''; } }
-  function clearSession() { state.mpin = ''; try { localStorage.removeItem('gx.mpin'); localStorage.removeItem('gx.pw'); sessionStorage.removeItem('gx.pw'); localStorage.removeItem('gx.cfg'); localStorage.removeItem('gx.pins'); } catch (e) {} state.pins = {}; }
-  function loadPins() { state.mpin = lsGet('gx.mpin') || ''; try { state.pins = JSON.parse(lsGet('gx.pins') || '{}') || {}; } catch (e) { state.pins = {}; } }
-  function savePins() { lsSet('gx.pins', JSON.stringify(state.pins)); }
+  function ssGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
+  function ssSet(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }
+  // La clave se guarda como {pw, exp}: en localStorage («mantener sesión», caduca a los 30 días) o en sessionStorage. Un valor antiguo sin caducidad se descarta.
+  function readPw(store) { var raw = null; try { raw = store.getItem('gx.pw'); } catch (e) {} if (!raw) return null; var o = null; try { o = JSON.parse(raw); } catch (e) {} return (o && typeof o === 'object' && o.pw) ? o : null; }
+  function savedPassword() {
+    var o = null;
+    try {
+      o = readPw(localStorage);
+      if (o && !(o.exp > Date.now())) { localStorage.removeItem('gx.pw'); o = null; } // caducada (o guardada por una versión anterior): se pide de nuevo
+      else if (!o) { localStorage.removeItem('gx.pw'); o = readPw(sessionStorage); if (!o) sessionStorage.removeItem('gx.pw'); }
+    } catch (e) {}
+    return o ? o.pw : '';
+  }
+  function savePassword(pw, remember) {
+    try {
+      var old = remember ? readPw(localStorage) : null, exp = (old && old.pw === pw && old.exp > Date.now()) ? old.exp : Date.now() + PW_DAYS * 86400000; // la caducidad no se alarga al reabrir la app
+      (remember ? localStorage : sessionStorage).setItem('gx.pw', JSON.stringify({ pw: pw, exp: remember ? exp : 0 }));
+    } catch (e) {}
+  }
+  function clearSession() { // borra credenciales y preferencias de la persona; la cola de gastos pendientes se conserva
+    state.mpin = ''; state.pins = {};
+    try { ['gx.pw', 'gx.cfg', 'gx.pins', 'gx.mpin', 'gx.person', 'gx.events'].forEach(function (k) { localStorage.removeItem(k); sessionStorage.removeItem(k); }); } catch (e) {}
+  }
+  function loadPins() { state.mpin = ssGet('gx.mpin') || ''; try { state.pins = JSON.parse(ssGet('gx.pins') || '{}') || {}; } catch (e) { state.pins = {}; } }
+  function savePins() { ssSet('gx.pins', JSON.stringify(state.pins)); }
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); } // también comillas: sirve para texto y para atributos
+  function dmy(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso == null ? '' : iso)); return m ? m[3] + '/' + m[2] + '/' + m[1] : String(iso == null ? '' : iso); } // 2026-11-05 -> 05/11/2026 (si no es ISO se deja tal cual)
+  function isoKey(s) { var m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(String(s == null ? '' : s)); return m ? m[3] + '-' + m[2] + '-' + m[1] : String(s == null ? '' : s).slice(0, 10); } // clave ordenable de una fecha dd/mm/aaaa o ISO
+  function fmtBytes(n) { n = Number(n) || 0; return n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1).replace('.', ',') + ' MB'; }
+  function trunc(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n - 1).replace(/\s+$/, '') + '…' : s; }
+
+  /* ---------- iconos SVG (trazo currentColor, sin emojis) ---------- */
+  var ICONS = {
+    camera: '<path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/>',
+    image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-9 9"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
+    close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    doc: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',
+    ticket: '<path d="M6 3h12v18l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5L6 21z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
+    invoice: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M10 13h5M10 17h5"/>',
+    queue: '<path d="M4 6h16M4 12h8M4 18h6"/><circle cx="17" cy="16" r="4"/><path d="M17 14v2l1.5 1"/>',
+    refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>',
+    fuel: '<path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M3 21h12"/><path d="M7 8h4"/><path d="M14 10h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0V9l-2.5-2.5"/>',
+    food: '<path d="M6 3v18M4 3v5a2 2 0 0 0 4 0V3"/><path d="M18 3c-2.2 2-3.5 5-3.5 8H18v10"/>',
+    bed: '<path d="M3 18V7"/><path d="M3 12h18v6"/><path d="M3 16h18"/><path d="M6 12V9h6v3"/>',
+    car: '<path d="M5 16l1.5-5.5A2 2 0 0 1 8.4 9h7.2a2 2 0 0 1 1.9 1.5L19 16"/><path d="M3 16h18v3H3z"/><circle cx="7" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>',
+    tools: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>',
+    other: '<circle cx="6" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="18" cy="12" r="1.3" fill="currentColor"/>',
+    cart: '<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.7 12h11.6L21 7H6"/>',
+    parking: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/>',
+    plane: '<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    warn: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18.5v.5"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    sparkle: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 17l.7 1.8 1.8.7-1.8.7L19 22l-.7-1.8-1.8-.7 1.8-.7z"/>',
+    chevron: '<path d="M6 9l6 6 6-6"/>'
+  };
+  function icon(name, size) { // SVG inline decorativo: siempre con texto al lado
+    var s = size || 22;
+    return '<svg class="ic" viewBox="0 0 24 24" width="' + s + '" height="' + s + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + (ICONS[name] || ICONS.other) + '</svg>';
+  }
+  function setStatus(el, name, text) { el.innerHTML = (name ? icon(name, 14) + ' ' : '') + esc(text); } // texto de estado con icono delante (el texto siempre escapado)
 
   /* ---------- cola local (IndexedDB, con respaldo en memoria) ---------- */
   var memQ = [];
@@ -48,35 +115,94 @@
   function qDel(id) { return qOp('readwrite', function (s) { return s.delete(id); }).catch(function () { memQ = memQ.filter(function (x) { return x.clientId !== id; }); }); }
   function qAll() { return qOp('readonly', function (s) { return s.getAll(); }).then(function (r) { return (r || []).concat(memQ); }).catch(function () { return memQ.slice(); }); }
 
+  // Cola visible: chip «N en cola» en la cabecera (ámbar; rojo si hay errores) y panel con cada gasto, su estado y botones por gasto.
+  function queueStatus(i, now) {
+    if (state.sending === i.clientId) return { t: 'Enviando…', c: 'send' };
+    if (i.failedMsg) return { t: 'Error: ' + i.failedMsg, c: 'err' };
+    if (i.nextTry > now) return { t: 'Esperando cobertura · próximo intento en ' + Math.max(1, Math.ceil((i.nextTry - now) / 60000)) + ' min', c: '' };
+    return { t: navigator.onLine ? 'Pendiente de enviar' : 'Esperando cobertura', c: '' };
+  }
   function renderQueue() {
     qAll().then(function (items) {
-      var b = $('queueBanner');
-      if (!items.length || $('loginView').hidden === false) { b.hidden = true; return; }
-      var failed = items.filter(function (i) { return i.failedMsg; });
+      var b = $('queueBanner'), chip = $('queueChip');
+      if (!items.length || $('loginView').hidden === false) { b.hidden = true; chip.hidden = true; chip.setAttribute('aria-expanded', 'false'); state.qOpen = false; $('queueList').innerHTML = ''; return; }
+      var failed = items.filter(function (i) { return i.failedMsg; }), now = Date.now(), next = 0;
       var wait = items.length - failed.length;
+      items.forEach(function (i) { if (!i.failedMsg && i.nextTry > now && (!next || i.nextTry < next)) next = i.nextTry; });
+      chip.hidden = false; chip.className = 'qchip' + (failed.length ? ' err' : ''); chip.innerHTML = icon('queue', 18) + '<span>' + items.length + ' en cola</span>';
+      chip.setAttribute('aria-label', items.length + ' gasto' + (items.length > 1 ? 's' : '') + ' en cola' + (failed.length ? ', ' + failed.length + ' con error' : '') + '. Ver la lista');
+      chip.setAttribute('aria-expanded', state.qOpen ? 'true' : 'false');
       var txt = '';
-      if (wait) txt += '⏳ ' + wait + ' gasto' + (wait > 1 ? 's' : '') + ' guardado' + (wait > 1 ? 's' : '') + ' en el móvil, pendiente' + (wait > 1 ? 's' : '') + ' de enviar (se envían solos con cobertura).';
-      if (failed.length) txt += (txt ? ' ' : '') + '⚠️ ' + failed.length + ' con error: ' + failed[0].failedMsg;
-      $('queueText').textContent = txt; $('queueDiscard').hidden = !failed.length; $('queueForce').hidden = !failed.some(function (i) { return i.dupe; }); b.hidden = false;
+      if (wait) txt += wait + ' gasto' + (wait > 1 ? 's' : '') + ' guardado' + (wait > 1 ? 's' : '') + ' en el móvil, pendiente' + (wait > 1 ? 's' : '') + ' de enviar: se envían solos con cobertura.' + (next ? ' Próximo intento en ' + Math.max(1, Math.ceil((next - now) / 60000)) + ' min.' : '');
+      if (failed.length) txt += (txt ? ' ' : '') + failed.length + ' con error: revisa el motivo y pulsa Reintentar o Descartar.';
+      $('queueText').textContent = txt;
+      items.sort(function (a, b2) { return (a.savedAt || 0) - (b2.savedAt || 0); });
+      $('queueList').innerHTML = items.map(function (i) {
+        var d = i.data || {}, inf = i.info || {}, st = queueStatus(i, now), title = d.supplier || d.concept || 'Gasto', sub = (d.supplier ? d.concept + ' · ' : '') + (inf.label || '') + (d.date ? ' · ' + dmy(d.date) : '');
+        return '<li data-id="' + esc(i.clientId) + '"><div class="qi"><b>' + esc(title) + '</b><span class="muted">' + esc(sub) + '</span></div><span class="qa">' + fmt(d.amount || 0) + ' €</span>'
+          + '<span class="qs ' + st.c + '">' + (st.c === 'err' ? icon('warn', 14) + ' ' : st.c === 'send' ? '<span class="aispin"></span>' : icon('clock', 14) + ' ') + esc(st.t) + '</span>'
+          + '<div class="qbtns"><button type="button" data-act="retry">' + icon('refresh', 16) + 'Reintentar</button>' + (i.dupe ? '<button type="button" data-act="force">Enviar igualmente</button>' : '') + '<button type="button" data-act="discard" class="qdel">' + icon('close', 16) + 'Descartar</button></div></li>';
+      }).join('');
+      $('queueRetry').hidden = items.length < 2;
+      b.hidden = !state.qOpen;
     });
+  }
+  function discardQueued(id) { // borra el gasto de la cola local (con sus archivos, que viajan dentro del propio registro)
+    return qAll().then(function (items) { return Promise.all(items.filter(function (i) { return i.clientId === id; }).map(function (i) { return qDel(i.clientId); })); }).then(renderQueue);
+  }
+  function forceQueued(id) { // «Enviar igualmente» un posible duplicado
+    return qAll().then(function (items) { return Promise.all(items.filter(function (i) { return i.dupe && (!id || i.clientId === id); }).map(function (i) { i.failedMsg = ''; i.tries = 0; i.nextTry = 0; i.forceSend = true; return qPut(i); })); }).then(function () { if (navigator.onLine) flushQueue(); else renderQueue(); });
   }
 
   /* ---------- API (real o simulada) ---------- */
-  function api(body) {
+  function api(body, onProgress) { // onProgress(cargado, total, guardando): si se pide, la subida va por XHR para ver el progreso real; si XHR falla (CORS) o no existe, se usa fetch
     if (CFG.env) body = Object.assign({}, body, { env: CFG.env }); // entorno de pruebas: solo existe si config.js lo define
-    if (MOCK) return mockApi(body);
+    if (MOCK) return mockApi(body, onProgress);
     if (!CFG.backendUrl || /PEGAR/.test(CFG.backendUrl)) return Promise.reject(netError('La plataforma aún no está conectada al servidor.'));
+    if (onProgress && window.XMLHttpRequest && ('upload' in XMLHttpRequest.prototype)) {
+      return xhrApi(body, onProgress).catch(function (e) { if (e && e.cors) return fetchApi(body); throw e; });
+    }
+    return fetchApi(body);
+  }
+  function xhrApi(body, onProgress) {
+    return new Promise(function (res, rej) {
+      var x = new XMLHttpRequest(), timer = null, finished = false;
+      function arm() { clearTimeout(timer); timer = setTimeout(function () { if (finished) return; finished = true; try { x.abort(); } catch (e) {} rej(netError('Tiempo agotado')); }, TIMEOUT_MS); } // 60 s sin actividad (cada avance de la subida reinicia la cuenta)
+      x.open('POST', CFG.backendUrl, true); // las redirecciones de Apps Script las sigue XHR de forma nativa
+      try { x.setRequestHeader('Content-Type', 'text/plain;charset=UTF-8'); } catch (e) {} // text/plain evita el preflight CORS
+      x.upload.onprogress = function (e) { arm(); if (e.lengthComputable) onProgress(e.loaded, e.total, false); };
+      x.upload.onload = function () { arm(); onProgress(1, 1, true); }; // todo subido: el servidor está guardando
+      x.onload = function () {
+        if (finished) return; finished = true; clearTimeout(timer);
+        var ct = ''; try { ct = x.getResponseHeader('content-type') || ''; } catch (e) {}
+        if (x.status < 200 || x.status >= 300 || !/json/i.test(ct)) return rej(serverError(x.status));
+        var j = null; try { j = JSON.parse(x.responseText); } catch (e) { return rej(serverError(x.status)); }
+        res(j);
+      };
+      x.onerror = function () { if (finished) return; finished = true; clearTimeout(timer); var e = netError('Sin conexión'); e.cors = navigator.onLine !== false; rej(e); }; // estado 0: sin red o bloqueo CORS; con cobertura se reintenta por fetch
+      x.onabort = function () { if (finished) return; finished = true; clearTimeout(timer); rej(netError('Tiempo agotado')); };
+      arm();
+      try { x.send(JSON.stringify(body)); } catch (e) { if (!finished) { finished = true; clearTimeout(timer); var er = netError('Sin conexión'); er.cors = true; rej(er); } }
+    });
+  }
+  function fetchApi(body) {
     var ctl = ('AbortController' in window) ? new AbortController() : null, timer = ctl ? setTimeout(function () { ctl.abort(); }, TIMEOUT_MS) : null;
     // text/plain evita el preflight CORS con Apps Script
     return fetch(CFG.backendUrl, { method: 'POST', body: JSON.stringify(body), redirect: 'follow', signal: ctl ? ctl.signal : undefined })
-      .then(function (r) { if (timer) clearTimeout(timer); return r.json(); })
-      .catch(function (e) { if (timer) clearTimeout(timer); throw netError(e && e.name === 'AbortError' ? 'Tiempo agotado' : 'Sin conexión'); });
+      .then(function (r) {
+        if (timer) clearTimeout(timer);
+        var ct = ''; try { ct = (r.headers && r.headers.get('content-type')) || ''; } catch (e) {}
+        if (!r.ok || !/json/i.test(ct)) throw serverError(r.status); // Apps Script siempre contesta JSON: HTML o un código de error es un fallo de Google, no falta de cobertura
+        return r.json().catch(function () { throw serverError(r.status); });
+      })
+      .catch(function (e) { if (timer) clearTimeout(timer); if (e && e.server) throw e; throw netError(e && e.name === 'AbortError' ? 'Tiempo agotado' : 'Sin conexión'); });
   }
-  function netError(m) { var e = new Error(m); e.network = true; return e; }
+  function netError(m) { var e = new Error(m); e.network = true; e.server = false; return e; }
+  function serverError(status) { var e = new Error('El servidor ha respondido con un error (código ' + (status || '?') + '): inténtalo en unos minutos'); e.network = false; e.server = true; e.status = status; return e; }
 
   /* ---------- acceso ---------- */
   function startSession(pw, cfg, offline) {
-    state.password = pw; state.config = cfg; state.offline = !!offline; loadPins();
+    state.password = pw; state.config = cfg; state.offline = !!offline; state.pinWarned = false; state.pwWarned = false; loadPins();
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {} // evita que el móvil borre la cola de pendientes
     initForm(); show('formView'); renderQueue(); flushQueue();
   }
@@ -85,16 +211,20 @@
     return api({ action: 'login', password: pw }).then(function (res) {
       busy(false);
       if (!res || !res.ok) { if (!silent) { $('loginError').textContent = (res && res.error) || 'Clave incorrecta'; $('loginError').hidden = false; } else clearSession(); return false; }
-      try { (remember ? localStorage : sessionStorage).setItem('gx.pw', pw); } catch (e) {}
+      savePassword(pw, remember);
       lsSet('gx.cfg', JSON.stringify(res.config));
       startSession(pw, res.config, false); return true;
     }).catch(function (e) {
       busy(false);
       var cfg = null; try { cfg = JSON.parse(lsGet('gx.cfg') || 'null'); } catch (er) {}
-      if (silent && cfg) { startSession(pw, cfg, true); toast('Sin cobertura: puedes registrar gastos, se enviarán después.'); return true; }
+      if (silent && cfg) { startSession(pw, cfg, true); toast(e && e.server ? e.message : 'Sin cobertura: puedes registrar gastos, se enviarán después.'); return true; }
       if (!silent) { $('loginError').textContent = e.message === 'Sin conexión' ? 'No se pudo conectar. Revisa la cobertura.' : (e.message || 'Error'); $('loginError').hidden = false; }
       return false;
     });
+  }
+  function sessionLost(msg) { // la clave del equipo ha cambiado: fuera de la sesión y motivo en la pantalla de acceso (la cola de pendientes se conserva)
+    clearSession(); state.password = ''; $('password').value = ''; $('queueBanner').hidden = true; show('loginView');
+    $('loginError').textContent = msg; $('loginError').hidden = false;
   }
 
   /* ---------- formulario ---------- */
@@ -102,9 +232,9 @@
   function initForm() {
     var c = state.config, p = $('person'), e = $('event'), k = $('concept'), mp = $('minePerson');
     p.innerHTML = ''; e.innerHTML = ''; k.innerHTML = ''; mp.innerHTML = ''; state.eventManual = false;
-    p.appendChild(opt('', 'Selecciona tu nombre…'));
+    p.appendChild(opt('', 'Selecciona tu nombre…')); mp.appendChild(opt('', 'Selecciona tu nombre…'));
     var fw = $('forWhom'); fw.innerHTML = ''; fw.appendChild(opt('', 'Nadie en concreto'));
-    c.persons.forEach(function (x) { p.appendChild(opt(x.name, x.name, { reimb: x.reimbursable ? '1' : '0', sup: x.supplier ? '1' : '0', nopin: x.noPin ? '1' : '0' })); mp.appendChild(opt(x.name, x.name)); if (x.reimbursable && !x.supplier) fw.appendChild(opt(x.name, x.name)); });
+    c.persons.forEach(function (x) { p.appendChild(opt(x.name, x.name, { reimb: x.reimbursable ? '1' : '0', sup: x.supplier ? '1' : '0', nopin: x.noPin ? '1' : '0' })); mp.appendChild(opt(x.name, x.name, { nopin: x.noPin ? '1' : '0' })); if (x.reimbursable && !x.supplier) fw.appendChild(opt(x.name, x.name)); });
     e.appendChild(opt('', 'Selecciona el evento…'));
     var groups = {};
     c.events.forEach(function (x) { var q = x.project ? 'P' : (x.quarter || 0); (groups[q] = groups[q] || []).push(x); });
@@ -114,13 +244,51 @@
     });
     k.appendChild(opt('', 'Tipo de gasto…'));
     c.concepts.forEach(function (x) { k.appendChild(opt(x, x)); });
-    buildConceptTiles();
+    buildConceptTiles(); buildDocTiles(); buildIvaChips();
     var lp = lsGet('gx.person'); if (lp) { p.value = lp; mp.value = lp; }
     $('date').value = ''; $('date').max = todayISO(); $('date').min = '2026-11-01';
-    aiReset(); onPersonChange();
+    $('minePin').value = ''; mine.res = null; mine.person = ''; $('mineBody').innerHTML = '';
+    aiReset(); onPersonChange(); onMinePersonChange(); updateSteps();
   }
+  /* ---------- IVA en chips grandes (el <select id="ivaRate"> oculto sigue siendo el valor real) ---------- */
+  var IVA_CHIPS = [['21', '21 %'], ['10', '10 %'], ['4', '4 %'], ['0', '0 %'], ['multi', 'Varios']];
+  function buildIvaChips() {
+    var box = $('ivaChips'); box.innerHTML = '';
+    IVA_CHIPS.forEach(function (c) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'rchip'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', 'false'); b.dataset.v = c[0]; b.textContent = c[1];
+      if (c[0] === 'multi') b.title = 'Varios tipos de IVA (supermercado…): se desglosan debajo';
+      if (c[0] === '0') b.title = 'Exento (0 %)';
+      b.addEventListener('click', function () { var s = $('ivaRate'); if (s.value === c[0]) return; s.value = c[0]; s.dispatchEvent(new Event('change', { bubbles: true })); });
+      box.appendChild(b);
+    });
+    syncIvaChips();
+  }
+  function syncIvaChips() { var v = $('ivaRate').value; Array.prototype.forEach.call($('ivaChips').querySelectorAll('.rchip'), function (b) { var on = b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); }); }
+  /* ---------- tipo de documento en dos teselas (Factura / Ticket); otros tipos del servidor, como chips ---------- */
+  var DOC_FACT = 'Factura completa', DOC_TICKET = 'Ticket / factura simplificada';
+  function docTypes() { var c = state.config || {}, l = Array.isArray(c.docTypes) ? c.docTypes : (c.meta && Array.isArray(c.meta.docTypes) ? c.meta.docTypes : null); l = (l || []).map(function (x) { return String(x).trim(); }).filter(Boolean); return l.length ? l : [DOC_FACT, DOC_TICKET]; }
+  function buildDocTiles() {
+    var sel = $('docType'), tiles = $('docTiles'), more = $('docMore'), list = docTypes();
+    if (list.indexOf(DOC_FACT) < 0) list.unshift(DOC_FACT); if (list.indexOf(DOC_TICKET) < 0) list.splice(1, 0, DOC_TICKET); // las dos de siempre van fijas: el resto de la app las distingue por nombre
+    sel.innerHTML = ''; sel.appendChild(opt('', 'Elige…')); list.forEach(function (t) { sel.appendChild(opt(t, t)); });
+    tiles.innerHTML = ''; more.innerHTML = '';
+    function pick(v) { if (sel.value === v) return; sel.value = v; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    [[DOC_FACT, 'invoice', 'Factura', 'Con razón social y NIF del emisor'], [DOC_TICKET, 'ticket', 'Ticket', 'Factura simplificada: solo establecimiento e importe']].forEach(function (d) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'dtile'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', 'false'); b.dataset.v = d[0];
+      b.innerHTML = icon(d[1], 28) + '<b>' + esc(d[2]) + '</b><small>' + esc(d[3]) + '</small>';
+      b.addEventListener('click', function () { pick(d[0]); }); tiles.appendChild(b);
+    });
+    var extra = list.filter(function (t) { return t !== DOC_FACT && t !== DOC_TICKET; });
+    extra.forEach(function (t) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'rchip'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', 'false'); b.dataset.v = t; b.textContent = t;
+      b.addEventListener('click', function () { pick(t); }); more.appendChild(b);
+    });
+    more.hidden = !extra.length;
+    syncDocTiles();
+  }
+  function syncDocTiles() { var v = $('docType').value; Array.prototype.forEach.call(document.querySelectorAll('#docTiles .dtile, #docMore .rchip'), function (b) { var on = b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); }); }
   /* ---------- teselas de concepto (los más usados a un toque; el resto en «Más tipos») ---------- */
-  var TOP = [['Comida', '🍽️', 'Comida'], ['Supermercado', '🛒', 'Supermercado'], ['Diésel', '⛽', 'Diésel'], ['Peajes/Parking', '🅿️', 'Peajes · Parking'], ['Hotel/Apartamentos', '🏨', 'Hotel'], ['Vuelos/Barco', '✈️', 'Vuelos · Barco'], ['Coche de alquiler', '🚗', 'Coche alquiler'], ['Material/Recambios', '🔧', 'Material'], ['Otros', '⋯', 'Otros']];
+  var TOP = [['Comida', 'food', 'Comida'], ['Supermercado', 'cart', 'Supermercado'], ['Diésel', 'fuel', 'Diésel'], ['Peajes/Parking', 'parking', 'Peajes · Parking'], ['Hotel/Apartamentos', 'bed', 'Hotel'], ['Vuelos/Barco', 'plane', 'Vuelos · Barco'], ['Coche de alquiler', 'car', 'Coche alquiler'], ['Material/Recambios', 'tools', 'Material'], ['Otros', 'other', 'Otros']];
   var conceptWired = false;
   function buildConceptTiles() {
     var box = $('conceptTiles'), have = {}; box.innerHTML = '';
@@ -128,12 +296,12 @@
     TOP.forEach(function (t) {
       if (!have[t[0]]) return;
       var b = document.createElement('button'); b.type = 'button'; b.className = 'ct'; b.dataset.v = t[0];
-      b.innerHTML = '<span class="ci">' + t[1] + '</span><span class="cl">' + esc(t[2]) + '</span>';
-      b.addEventListener('click', function () { $('concept').value = t[0]; $('concept').dispatchEvent(new Event('change')); });
+      b.innerHTML = '<span class="ci">' + icon(t[1], 24) + '</span><span class="cl">' + esc(t[2]) + '</span>';
+      b.addEventListener('click', function () { $('concept').value = t[0]; $('concept').dispatchEvent(new Event('change', { bubbles: true })); });
       box.appendChild(b);
     });
     var m = document.createElement('button'); m.type = 'button'; m.className = 'ct'; m.id = 'conceptMoreBtn';
-    m.innerHTML = '<span class="ci">＋</span><span class="cl">Más tipos</span>';
+    m.innerHTML = '<span class="ci">' + icon('plus', 24) + '</span><span class="cl">Más tipos</span>';
     m.addEventListener('click', function () { $('conceptMore').hidden = !$('conceptMore').hidden; });
     box.appendChild(m);
     if (!conceptWired) { $('concept').addEventListener('change', syncConceptTiles); conceptWired = true; }
@@ -151,16 +319,80 @@
     var sel = $('person'), o = sel.options[sel.selectedIndex], n = $('personNote');
     if (o && o.dataset.sup === '1') { n.textContent = 'Factura de un proveedor (agencia de viajes, etc.) que pagará el club por transferencia: queda pendiente de pago hasta que se abone. Indica en "Más datos" para quién es.'; n.hidden = false; }
     else if (o && o.dataset.reimb === '0') { n.textContent = 'Pago con la tarjeta del club: se guarda para el IVA, pero NO entra en ninguna liquidación de gastos.'; n.hidden = false; } else n.hidden = true;
-    if (sel.value) { lsSet('gx.person', sel.value); $('minePerson').value = sel.value; }
     applyEvent();
     $('pinBox').hidden = !needsPin(); $('pin').value = needsPin() ? (state.pins[sel.value] || (sel.value !== 'José María Sánchez' && state.mpin) || '') : ''; state.salary = false; $('pinStatus').textContent = '';
+    if (sel.value) { lsSet('gx.person', sel.value); if ($('minePerson').value !== sel.value) { $('minePerson').value = sel.value; onMinePersonChange(); } } // «Mis gastos» sigue a la persona elegida aquí
     if (needsPin() && $('pin').value) verifyPin();
     updateStep2();
   }
-  function updateStep2() { // el paso 2 se marca como hecho cuando ya hay persona, PIN (si hace falta) y evento
-    var n = $('num2'), ok = !!($('person').value && $('event').value && (!needsPin() || $('pin').value.trim()));
-    n.classList.toggle('done', ok); n.textContent = ok ? '✔' : '2';
+  /* ---------- pasos: marca de completado, plegado y resumen «Revisa y envía» ---------- */
+  function stepCard(n) { return document.querySelector('.stepc[data-step="' + n + '"]'); }
+  function amountOk() { var a = parseAmount($('amount').value); return !isNaN(a) && a > 0; }
+  function dateOk() { var d = $('date').value; return !!d && d >= '2026-11-01' && d <= todayISO(); }
+  function stepDone(n) { // mismas condiciones que validate(), paso a paso
+    var a = parseAmount($('amount').value);
+    switch (n) {
+      case 1: return state.files.length > 0;
+      case 2: return !!($('person').value && $('event').value && (!needsPin() || $('pin').value.trim()));
+      case 3: return dateOk() && amountOk();
+      case 4: return !!$('concept').value;
+      case 5: var r = $('ivaRate').value; return !!r && (r !== 'multi' || !multiErrors(a).length) && (isTicket() || !!$('inClub').value) && (!needsIrpf() || irpfValue() !== '');
+      case 6: var d = $('docType').value; if (!d) return false; if (d !== DOC_FACT) return !(isHon() || (needsIrpf() && irpfPositive())); return $('supplier').value.trim().length >= 2 && !!$('docNumber').value.trim() && !nifCheck($('nif').value).error;
+    }
+    return false;
   }
+  function ivaText() { var r = $('ivaRate').value; if (!r) return ''; if (r === 'multi') { var rows = breakdown(), tot = 0; rows.forEach(function (x) { tot += x.b + x.c; }); return 'Varios tipos' + (rows.length ? ' · desglose ' + fmt(tot) + ' €' : ''); } return r + ' %'; }
+  function docShort() { var d = $('docType').value; return d === DOC_FACT ? 'Factura' : d === DOC_TICKET ? 'Ticket' : d; }
+  function stepValue(n) { // resumen corto que se ve en la cabecera cuando el paso está plegado
+    switch (n) {
+      case 1: return state.files.length ? state.files.length + ' archivo' + (state.files.length > 1 ? 's' : '') : '';
+      case 2: return [$('person').value, $('event').value ? eventLabel() : ''].filter(Boolean).join(' · ');
+      case 3: return [dateOk() ? dmy($('date').value) : '', amountOk() ? fmt(parseAmount($('amount').value)) + ' €' : ''].filter(Boolean).join(' · ');
+      case 4: return $('concept').value;
+      case 5: return [ivaText(), (!isTicket() && $('inClub').value) ? 'Club: ' + $('inClub').value : ''].filter(Boolean).join(' · ');
+      case 6: return docShort();
+    }
+    return '';
+  }
+  function setCollapsed(n, on) { var c = stepCard(n); if (!c) return; c.classList.toggle('collapsed', !!on); c.querySelector('.step').setAttribute('aria-expanded', on ? 'false' : 'true'); }
+  function isCollapsed(n) { var c = stepCard(n); return !!(c && c.classList.contains('collapsed')); }
+  function openStep(n, focusId) { // despliega el paso, lo pone a la vista y lleva el foco al campo
+    if (n === 'more') { $('more').open = true; $('more').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    else { setCollapsed(n, false); var c = stepCard(n); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    if (focusId) { var el = $(focusId); if (el && el.focus && !el.hidden) setTimeout(function () { try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); } }, 350); }
+  }
+  function updateSteps() { // una sola fuente de verdad: los campos. Se llama en cada cambio del formulario
+    for (var n = 1; n <= 6; n++) {
+      var c = stepCard(n); if (!c) continue;
+      var ok = stepDone(n), num = c.querySelector('.num');
+      num.classList.toggle('done', ok); num.innerHTML = ok ? icon('check', 18) : String(n);
+      num.setAttribute('aria-label', 'Paso ' + n + (ok ? ', completado' : ''));
+      c.querySelector('.sval').textContent = stepValue(n);
+    }
+    syncIvaChips(); syncDocTiles(); renderReview();
+  }
+  function updateStep2() { updateSteps(); }
+  var REVIEW_ROWS = [['Fecha', function () { return dateOk() ? dmy($('date').value) : ''; }, 3, 'date'], ['Importe', function () { return amountOk() ? fmt(parseAmount($('amount').value)) + ' €' : ''; }, 3, 'amount'],
+    ['Concepto', function () { return $('concept').value; }, 4, 'conceptTiles'], ['IVA', ivaText, 5, 'ivaChips'], ['A nombre del club', function () { return isTicket() ? null : $('inClub').value; }, 5, 'inClub'],
+    ['Tipo de documento', docShort, 6, 'docTiles'], ['Proveedor', function () { return $('supplier').value.trim(); }, 'more', 'supplier'], ['Nº de documento', function () { return $('docNumber').value.trim(); }, 'more', 'docNumber']];
+  function renderReview() {
+    var card = $('reviewCard'), form = $('expenseForm');
+    form.classList.toggle('review', !!state.review);
+    if (!state.review) { card.hidden = true; return; }
+    $('reviewRows').innerHTML = REVIEW_ROWS.map(function (r) {
+      var v = r[1](); if (v === null) return ''; // fila que no aplica (p. ej. «a nombre del club» con un ticket)
+      var optional = r[2] === 'more' && $('docType').value !== DOC_FACT;
+      return '<div class="rrow' + (!v && !optional ? ' miss' : '') + '"><span class="rk">' + esc(r[0]) + '</span><span class="rv">' + (v ? esc(v) : (optional ? '<span class="muted">Opcional</span>' : 'Sin rellenar')) + '</span><button type="button" class="rbtn" data-step="' + r[2] + '" data-focus="' + r[3] + '" aria-label="Cambiar ' + esc(r[0].toLowerCase()) + '">Cambiar</button></div>';
+    }).join('');
+    card.hidden = false;
+  }
+  function enterReview() { // tras la lectura: lo que ya está completo se pliega y se revisa en la tarjeta; lo que falte sigue abierto
+    state.review = true;
+    [3, 4, 5, 6].forEach(function (n) { setCollapsed(n, stepDone(n)); });
+    if ($('docType').value === DOC_FACT && stepDone(6)) $('more').open = false;
+    updateSteps();
+  }
+  function leaveReview() { state.review = false; [1, 2, 3, 4, 5, 6].forEach(function (n) { setCollapsed(n, false); }); renderReview(); }
   var HON = 'Honorarios profesionales';
   function irpfValue() {
     var v = $('irpfRate').value; if (v !== 'other') return v;
@@ -184,10 +416,10 @@
     if (!person || !pin) { st.textContent = ''; state.salary = false; return Promise.resolve(false); }
     if (state.offline || !navigator.onLine) { st.textContent = 'Sin cobertura: el PIN se comprobará al enviar.'; return Promise.resolve(false); }
     return api({ action: 'pin', password: state.password, person: person, pin: pin }).then(function (res) {
-      if (res && res.ok && res.master) { state.mpin = pin; lsSet('gx.mpin', pin); state.salary = false; st.textContent = '✔ PIN maestro: solo sirve para consultar «Mis gastos» de esta persona'; updateIva(); return true; }
-      if (res && res.ok) { state.pins[person] = pin; savePins(); state.salary = !!res.salary; st.textContent = '✔ PIN correcto'; updateIva(); retryFailed(person, true); return true; }
+      if (res && res.ok && res.master) { state.mpin = pin; ssSet('gx.mpin', pin); state.salary = false; setStatus(st, 'check', 'PIN maestro: solo sirve para consultar «Mis gastos» de esta persona'); updateIva(); return true; }
+      if (res && res.ok) { state.pins[person] = pin; savePins(); state.salary = !!res.salary; setStatus(st, 'check', 'PIN correcto'); updateIva(); retryFailed(person, true); return true; }
       state.salary = false; st.textContent = (res && res.error) || 'PIN incorrecto'; updateIva(); return false;
-    }).catch(function () { st.textContent = 'No se pudo comprobar (sin conexión).'; return false; });
+    }).catch(function (e) { st.textContent = (e && e.server) ? e.message : 'No se pudo comprobar (sin conexión).'; return false; });
   }
   function updateIva() {
     updateWhom();
@@ -200,7 +432,8 @@
     updateIrpfWarn();
     ic.hidden = true; $('ivaMulti').hidden = r !== 'multi'; if (r === 'multi') updateMulti();
     if (!isNaN(a) && a > 0 && r !== '' && r !== 'multi') {
-      var base = a / (1 + Number(r) / 100); el.textContent = 'Base imponible ' + fmt(base) + ' € · IVA ' + fmt(a - base) + ' €'; el.hidden = false;
+      var base = Math.round(a / (1 + Number(r) / 100) * 100) / 100, cuota = Math.round((a - base) * 100) / 100; // base redondeada y cuota por diferencia: siempre suman el importe
+      el.textContent = 'Base imponible ' + fmt(base) + ' € · IVA ' + fmt(cuota) + ' €'; el.hidden = false;
       if (irp && ir !== '') { var ret = Math.round(base * Number(ir)) / 100; ic.textContent = 'Retención ' + fmt(ret) + ' € · A transferir ' + fmt(a - ret) + ' €'; ic.hidden = false; }
     } else el.hidden = true;
   }
@@ -243,9 +476,9 @@
     rows.forEach(function (x) { base += x.b; cuota += x.c; });
     var tot = Math.round((base + cuota) * 100) / 100;
     if (!rows.length) { el.textContent = ''; el.className = 'small'; return; }
-    var ok = !isNaN(a) && Math.abs(tot - a) <= 0.02;
-    el.textContent = 'Suma del desglose: ' + fmt(tot) + ' € (base ' + fmt(base) + ' + IVA ' + fmt(cuota) + ')' + (isNaN(a) || a <= 0 ? '' : ok ? ' · ✔ cuadra con el importe' : ' · ✖ el importe es ' + fmt(a) + ' €: revisa los números');
-    el.className = 'small ' + (isNaN(a) || a <= 0 ? '' : ok ? 'msum-ok' : 'msum-bad');
+    var ok = !isNaN(a) && Math.abs(tot - a) <= 0.02, noA = isNaN(a) || a <= 0;
+    setStatus(el, noA ? '' : (ok ? 'check' : 'warn'), 'Suma del desglose: ' + fmt(tot) + ' € (base ' + fmt(base) + ' + IVA ' + fmt(cuota) + ')' + (noA ? '' : ok ? ' · cuadra con el importe' : ' · el importe es ' + fmt(a) + ' €: revisa los números'));
+    el.className = 'small ' + (noA ? '' : ok ? 'msum-ok' : 'msum-bad');
   }
   function multiErrors(a) {
     var rows = breakdown(), e = [], base = 0, cuota = 0;
@@ -268,8 +501,9 @@
     for (i = 0, j = 0; i < d.length; i += 4, j++) g[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
     var s = 0, s2 = 0, n = 0, yy, xx;
     for (yy = 1; yy < h - 1; yy++) for (xx = 1; xx < w - 1; xx++) { i = yy * w + xx; var l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w]; s += l; s2 += l * l; n++; }
-    var m = s / n; return s2 / n - m * m;
+    var m = s / n; c.width = c.height = 0; return s2 / n - m * m;
   }
+  function freeCanvas(c) { if (c && c.width) { c.width = 0; c.height = 0; } } // libera la memoria del lienzo temporal (en móviles cuenta mucho)
   function processImage(file) {
     return loadImage(file).then(function (o) {
       var max = 1800, w = o.img.naturalWidth, h = o.img.naturalHeight, s = Math.min(1, max / Math.max(w, h));
@@ -277,13 +511,14 @@
       var c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(o.img, 0, 0, w, h);
       var sharp = sharpness(c); URL.revokeObjectURL(o.url);
       return new Promise(function (res) { c.toBlob(res, 'image/jpeg', 0.82); }).then(function (blob) {
+        freeCanvas(c);
         return blobToBase64(blob).then(function (b64) { return { kind: 'img', name: file.name || 'foto.jpg', mime: 'image/jpeg', base64: b64, preview: URL.createObjectURL(blob), size: blob.size, sharp: sharp }; });
       });
     });
   }
   /* ---------- recorte: detección automática + esquinas ajustables ---------- */
   // La foto original se conserva siempre (imagen fiel para una posible revisión); lo que se ve y se contabiliza es el recorte.
-  var SRC_MAX = 4000, CROP_MAX_SIDE = 3000, CROP_MAX_PIXELS = 8e6, ORIG_MAX_BYTES = 5 * 1048576, ORIG_REDUCED_SIDE = 3500;
+  var SRC_MAX = 2800, CROP_MAX_SIDE = 3000, CROP_MAX_PIXELS = 8e6, ORIG_MAX_BYTES = 5 * 1048576, ORIG_REDUCED_SIDE = 3500;
   function sha256Hex(blob) {
     if (!(window.crypto && crypto.subtle && blob.arrayBuffer)) return Promise.resolve('');
     return blob.arrayBuffer().then(function (b) { return crypto.subtle.digest('SHA-256', b); }).then(function (d) {
@@ -300,9 +535,10 @@
     var k = Math.min(1, ORIG_REDUCED_SIDE / Math.max(src.width, src.height)), c = document.createElement('canvas');
     c.width = Math.round(src.width * k); c.height = Math.round(src.height * k); c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
     return canvasToBlob(c, 0.88).then(function (b) { // el servidor admite 9 MB por archivo: si aún pesa demasiado, se reduce algo más
-      if (b.size <= 8 * 1048576) return b;
+      if (b.size <= 8 * 1048576) { freeCanvas(c); return b; }
       var k2 = 2500 / Math.max(c.width, c.height), c2 = document.createElement('canvas'); c2.width = Math.round(c.width * k2); c2.height = Math.round(c.height * k2);
-      c2.getContext('2d').drawImage(c, 0, 0, c2.width, c2.height); return canvasToBlob(c2, 0.8);
+      c2.getContext('2d').drawImage(c, 0, 0, c2.width, c2.height); freeCanvas(c);
+      return canvasToBlob(c2, 0.8).then(function (b2) { freeCanvas(c2); return b2; });
     });
   }
   function autoQuad(src) {
@@ -310,6 +546,7 @@
     c.width = Math.max(1, Math.round(src.width * k)); c.height = Math.max(1, Math.round(src.height * k));
     c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
     var r = Scan.detect(c.getContext('2d').getImageData(0, 0, c.width, c.height)), fx = src.width / c.width, fy = src.height / c.height;
+    freeCanvas(c);
     return { found: r.found, quad: r.quad.map(function (p) { return [p[0] * fx, p[1] * fy]; }) };
   }
   function cropDialog(file, idx, total) {
@@ -381,7 +618,7 @@
           finish({ mode: 'crop', quad: e, src: src });
         };
         $('cropFull').onclick = function () { finish({ mode: 'full', src: src }); };
-        $('cropCancel').onclick = function () { finish({ mode: 'cancel' }); };
+        $('cropCancel').onclick = function () { finish({ mode: 'cancel', src: src }); };
         view.hidden = false; document.body.classList.add('noscroll'); window.addEventListener('resize', layout); layout();
       });
     });
@@ -391,22 +628,24 @@
     if (!window.Scan) return processImage(file);
     busy(false);
     return cropDialog(file, idx, total).then(function (r) {
-      if (r.mode === 'cancel') return null;
+      if (r.mode === 'cancel') { freeCanvas(r.src); return null; }
       busy(true, 'Preparando imagen…');
       return originalBlob(file, r.src).then(function (ob) {
         return fileInfo(ob, file.name || 'foto.jpg').then(function (orig) {
-          if (r.mode === 'full') return { kind: 'img', name: orig.name, mime: orig.mime, base64: orig.base64, sha256: orig.sha256, role: 'original', preview: URL.createObjectURL(ob), size: orig.size, sharp: sharpness(r.src) };
+          if (r.mode === 'full') { var sh = sharpness(r.src); freeCanvas(r.src); return { kind: 'img', name: orig.name, mime: orig.mime, base64: orig.base64, sha256: orig.sha256, role: 'original', preview: URL.createObjectURL(ob), size: orig.size, sharp: sh }; }
           var sz = Scan.outputSize(r.quad, CROP_MAX_SIDE, CROP_MAX_PIXELS), sd = r.src.getContext('2d').getImageData(0, 0, r.src.width, r.src.height);
           var c = document.createElement('canvas'); c.width = sz.w; c.height = sz.h;
           c.getContext('2d').putImageData(new ImageData(Scan.warp(sd.data, r.src.width, r.src.height, r.quad, sz.w, sz.h), sz.w, sz.h), 0, 0);
+          sd = null; freeCanvas(r.src);
           var sharp = sharpness(c);
           return canvasToBlob(c, 0.86).then(function (cb) {
+            freeCanvas(c);
             return fileInfo(cb, file.name || 'foto.jpg').then(function (crop) {
               return { kind: 'img', name: crop.name, mime: 'image/jpeg', base64: crop.base64, sha256: crop.sha256, role: 'recorte', preview: URL.createObjectURL(cb), size: crop.size, sharp: sharp, orig: orig };
             });
           });
         });
-      });
+      }).catch(function (e) { freeCanvas(r.src); throw e; });
     });
   }
   // Lo que se envía al servidor: por cada documento, el recorte y, aparte, la foto original con su huella SHA-256.
@@ -449,12 +688,14 @@
       sp.textContent = (f.size / 1024 < 1024 ? Math.round(f.size / 1024) + ' KB' : (f.size / 1048576).toFixed(1) + ' MB') + (f.orig ? ' · recortada (se guarda también la original)' : '') + (isBlur ? ' · ' : '');
       meta.appendChild(b); meta.appendChild(sp);
       if (isBlur) { var s = document.createElement('span'); s.className = 'blur'; s.textContent = 'parece borrosa'; meta.appendChild(s); }
-      var rm = document.createElement('button'); rm.type = 'button'; rm.setAttribute('aria-label', 'Quitar'); rm.textContent = '✕';
-      rm.onclick = function () { state.files.splice(i, 1); renderThumbs(); aiFilesChanged(); };
+      var rm = document.createElement('button'); rm.type = 'button'; rm.setAttribute('aria-label', 'Quitar este archivo'); rm.innerHTML = icon('close', 22);
+      rm.onclick = function () { releaseFile(f); state.files.splice(i, 1); renderThumbs(); aiFilesChanged(); };
       li.appendChild(vis); li.appendChild(meta); li.appendChild(rm); ul.appendChild(li);
     });
     var w = $('fileWarn'); if (blurry) { w.textContent = 'Alguna foto parece borrosa. Repítela con buena luz y el papel plano: la factura debe leerse bien.'; w.hidden = false; } else w.hidden = true;
+    updateSteps();
   }
+  function releaseFile(f) { if (f && f.preview) { try { URL.revokeObjectURL(f.preview); } catch (e) {} f.preview = ''; } } // la miniatura ya no se ve: se libera el blob
 
   /* ---------- factura o ticket: datos fiscales ---------- */
   // Misma comprobación que el servidor (NIF/CIF/NIE con letra de control; identificadores extranjeros con prefijo de país).
@@ -496,12 +737,33 @@
   function updateNif() {
     var el = $('nifStatus'), v = $('nif').value.trim();
     if ($('nifBox').hidden || !v) { el.textContent = ''; return; }
-    var r = nifCheck(v); el.textContent = r.error ? '✖ ' + r.error : '✔ ' + r.nif;
+    var r = nifCheck(v); if (r.error) setStatus(el, 'warn', r.error); else setStatus(el, 'check', 'NIF válido: ' + r.nif);
   }
 
+  /* ---------- concepto sugerido por el proveedor (gx.sup: proveedor normalizado → concepto; nunca importes ni datos personales) ---------- */
+  var SUP_MAX = 60;
+  function supKey(s) { s = String(s == null ? '' : s).toLowerCase(); try { s = s.normalize('NFD').replace(/[̀-ͯ]/g, ''); } catch (e) {} return s.replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 40); }
+  function supMap() { var m = null; try { m = JSON.parse(lsGet('gx.sup') || '{}'); } catch (e) {} return (m && typeof m === 'object' && !Array.isArray(m)) ? m : {}; }
+  function rememberSupplier(sup, concept) { // se actualiza al enviar; máximo 60 proveedores (se descartan los más antiguos)
+    var k = supKey(sup); if (k.length < 2 || !concept) return;
+    var m = supMap(); m[k] = { c: concept, n: String(sup).trim().slice(0, 60), t: Date.now() };
+    var ks = Object.keys(m); if (ks.length > SUP_MAX) { ks.sort(function (a, b) { return (m[a].t || 0) - (m[b].t || 0); }); ks.slice(0, ks.length - SUP_MAX).forEach(function (x) { delete m[x]; }); }
+    lsSet('gx.sup', JSON.stringify(m));
+  }
+  function suggestConcept() { // si el proveedor ya se usó, se preselecciona su concepto (solo si no hay concepto elegido o lo puso esta misma sugerencia)
+    var sel = $('concept'), n = $('conceptSuggest'), k = supKey($('supplier').value), hit = k.length >= 2 ? supMap()[k] : null, valid = false;
+    if (hit) Array.prototype.forEach.call(sel.options, function (o) { if (o.value && o.value === hit.c) valid = true; });
+    if (valid && (!sel.value || state.supAuto)) {
+      if (sel.value !== hit.c) { sel.value = hit.c; syncConceptTiles(); onConceptChange(); }
+      state.supAuto = true; n.textContent = 'Sugerido por el último gasto de ' + hit.n; n.hidden = false;
+    } else if (state.supAuto && !valid) { sel.value = ''; state.supAuto = false; syncConceptTiles(); onConceptChange(); n.hidden = true; n.textContent = ''; }
+    updateSteps();
+  }
+  function onConceptUser() { if (ai.filling) return; if (state.supAuto) { state.supAuto = false; $('conceptSuggest').hidden = true; } } // la persona ha elegido el concepto a mano: la sugerencia deja de mandar
+
   /* ---------- lectura automática del papel (IA): solo ayuda a rellenar, nunca guarda nada ---------- */
-  var AI_FIELDS = { date: ['date'], amount: ['amount'], concept: ['conceptTiles'], iva: ['ivaRate'], inClub: ['inClub'], docType: ['docType'], supplier: ['supplier'], nif: ['nif'], docNumber: ['docNumber'] };
-  var AI_TAG = '<span class="ai-tag">✨ leído de la foto</span>', AI_DOUBT = '<span class="ai-doubt">⚠ revísalo</span>';
+  var AI_FIELDS = { date: ['date'], amount: ['amount'], concept: ['conceptTiles'], iva: ['ivaChips'], inClub: ['inClub'], docType: ['docTiles'], supplier: ['supplier'], nif: ['nif'], docNumber: ['docNumber'] };
+  var AI_TAG = '<span class="ai-tag">' + icon('sparkle', 12) + ' leído de la foto</span>', AI_DOUBT = '<span class="ai-doubt">' + icon('warn', 12) + ' revísalo</span>';
   var AI_DOUBT_KEYS = [[/nif|cif|identificaci/i, 'nif'], [/fecha/i, 'date'], [/total|importe|suma/i, 'amount'], [/iva|cuota|base|impositiv/i, 'iva'], [/n[uú]mero|\bn[ºo°]/i, 'docNumber'], [/proveedor|emisor|raz[oó]n|establecimiento/i, 'supplier'], [/tipo de documento|simplificada|completa/i, 'docType'], [/a nombre|club|titular|cliente/i, 'inClub'], [/concepto/i, 'concept']];
   function aiAvailable() { return !!(state.config && state.config.ai === true) && !state.offline && navigator.onLine !== false; }
   function aiRenderMarks() {
@@ -516,22 +778,39 @@
     ai.touched[f] = true;
     if (ai.tag[f] || ai.doubt[f]) { ai.tag[f] = false; ai.doubt[f] = false; aiRenderMarks(); }
   }
-  function aiReset() { clearTimeout(ai.timer); ai.seq++; ai.touched = {}; ai.tag = {}; ai.doubt = {}; ai.view = 'none'; ai.data = null; aiRenderMarks(); aiRenderCard(); }
-  function aiFilesChanged() { // al añadir o quitar archivos se vuelve a leer; la respuesta de una lectura anterior se ignora
-    clearTimeout(ai.timer); ai.seq++;
-    if (!state.files.length) { ai.view = 'none'; ai.tag = {}; ai.doubt = {}; aiRenderMarks(); aiRenderCard(); return; }
+  function aiReset() { clearTimeout(ai.timer); ai.seq++; ai.touched = {}; ai.tag = {}; ai.doubt = {}; ai.view = 'none'; ai.data = null; ai.firstKey = ''; ai.read = false; aiRenderMarks(); aiRenderCard(); if (state.review) leaveReview(); }
+  function aiFileKey(f) { return f ? (f.kind + '|' + (f.sha256 || '') + '|' + f.name + '|' + f.size) : ''; }
+  function aiFilesChanged() { // solo se vuelve a leer cuando cambia el PRIMER documento (o si aún no se ha leído nada); la respuesta de una lectura anterior se ignora
+    if (!state.files.length) { clearTimeout(ai.timer); ai.seq++; ai.view = 'none'; ai.tag = {}; ai.doubt = {}; ai.firstKey = ''; ai.read = false; aiRenderMarks(); aiRenderCard(); if (state.review) leaveReview(); return; }
+    var key = aiFileKey(state.files[0]);
+    if (key === ai.firstKey && (ai.read || ai.view === 'reading')) { aiRenderCard(); return; } // se añadió o quitó otro archivo: lo leído sigue valiendo
+    clearTimeout(ai.timer); ai.seq++; ai.firstKey = key; ai.read = false;
     if (!aiAvailable()) { if (ai.view === 'reading') ai.view = 'none'; aiRenderCard(); return; }
     ai.view = 'reading'; aiRenderCard();
     var my = ai.seq; ai.timer = setTimeout(function () { aiRead(my); }, AI_DEBOUNCE);
   }
+  function loadImageUrl(url) { return new Promise(function (res, rej) { var img = new Image(); img.onload = function () { res(img); }; img.onerror = function () { rej(new Error('No se pudo leer la imagen')); }; img.src = url; }); }
+  function aiShrink(f) { // copia reducida solo para la lectura (1600 px de lado mayor, JPEG 0,8); lo que se SUBE al servidor no cambia
+    if (f.kind !== 'img' || !f.preview) return Promise.resolve({ name: f.name, mime: f.mime, base64: f.base64 });
+    if (f.aiB64) return Promise.resolve({ name: f.name, mime: 'image/jpeg', base64: f.aiB64 });
+    return loadImageUrl(f.preview).then(function (img) {
+      var w = img.naturalWidth, h = img.naturalHeight, s = Math.min(1, AI_MAX_SIDE / Math.max(w, h));
+      if (s >= 1 && f.mime === 'image/jpeg') return { name: f.name, mime: f.mime, base64: f.base64 }; // ya es pequeña
+      var c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * s)); c.height = Math.max(1, Math.round(h * s));
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      return canvasToBlob(c, 0.8).then(function (b) { freeCanvas(c); return blobToBase64(b); }).then(function (b64) { f.aiB64 = b64; return { name: f.name, mime: 'image/jpeg', base64: b64 }; });
+    }).catch(function () { return { name: f.name, mime: f.mime, base64: f.base64 }; });
+  }
   function aiRead(my) {
-    var files = state.files.map(function (f) { return { name: f.name, mime: f.mime, base64: f.base64 }; });
-    api({ action: 'extract', password: state.password, files: files }).then(function (res) {
+    Promise.all(state.files.map(aiShrink)).then(function (files) {
+      if (my !== ai.seq) return null;
+      return api({ action: 'extract', password: state.password, files: files });
+    }).then(function (res) {
       if (my !== ai.seq) return; // llegó tarde: ya hay otra lectura o se ha cambiado el papel
       if (!res || !res.ok || !res.data) { ai.view = 'down'; aiRenderCard(); return; }
-      ai.data = res.data;
+      ai.data = res.data; ai.read = true;
       if (res.data.legible === false) { ai.view = 'illegible'; aiRenderCard(); return; }
-      aiApply(res.data); ai.view = 'summary'; aiRenderCard();
+      aiApply(res.data); ai.view = 'summary'; aiRenderCard(); enterReview();
     }).catch(function (e) { if (window.console && !(e && e.network)) console.error('[lectura]', e); if (my === ai.seq) { ai.view = 'down'; aiRenderCard(); } });
   }
   function aiMoney(n) { return (Math.round(n * 100) / 100).toFixed(2).replace('.', ','); }
@@ -592,6 +871,7 @@
         if (v) { $(x[1]).value = v; tag[x[0]] = true; } else if (old[x[0]]) $(x[1]).value = '';
       });
       updateIva(); updateNif();
+      if (!$('concept').value && $('supplier').value.trim()) suggestConcept(); // sin concepto leído: el del último gasto de ese proveedor, si lo hay
       // dudas del servidor → campos a revisar
       (Array.isArray(d.dudas) ? d.dudas : []).forEach(function (t) { AI_DOUBT_KEYS.forEach(function (k) { if (k[0].test(String(t))) dbt[k[1]] = true; }); });
       if (d.nifValido === false && d.nifEmisor) dbt.nif = true;
@@ -602,23 +882,20 @@
       Object.keys(empty).forEach(function (f) { if (empty[f]) dbt[f] = true; });
     } finally { ai.filling = false; }
     Object.keys(T).forEach(function (f) { delete tag[f]; delete dbt[f]; });
-    ai.tag = tag; ai.doubt = dbt; aiRenderMarks();
+    ai.tag = tag; ai.doubt = dbt; aiRenderMarks(); updateSteps();
   }
   function aiRenderCard() {
     var c = $('aiCard'), d = ai.data, h = '', btns = '<div class="aiact"><button type="button" data-act="reread">Volver a leer</button><button type="button" class="main" data-act="ok">Entendido</button></div>';
     if (ai.view === 'none') { c.hidden = true; c.innerHTML = ''; return; }
     c.className = 'aicard';
-    if (ai.view === 'reading') h = '<h2><span class="aispin"></span>✨ Leyendo el papel…</h2><p>Puedes ir rellenando; lo que lea se pondrá solo en lo que no hayas tocado.</p>';
+    if (ai.view === 'reading') h = '<h2><span class="aispin"></span>Leyendo el papel…</h2><p>Puedes ir rellenando; lo que lea se pondrá solo en lo que no hayas tocado.</p>';
     else if (ai.view === 'illegible') { c.className = 'aicard soft'; h = '<p class="aiwarn" style="margin:0">No he conseguido leer el papel. Prueba con una foto más nítida y sin sombras, o rellénalo a mano.</p>' + btns; }
     else if (ai.view === 'down') { c.className = 'aicard soft'; h = '<p style="margin:0">La lectura automática no está disponible ahora: rellénalo a mano.</p>' + btns; }
-    else if (ai.view === 'summary' && d) {
-      var eur = aiIsEur(d), ds = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(d.fecha || '')), tot = Number(d.total), none = '<span class="muted">no se lee</span>';
-      h = '<h2>✨ Esto he leído de tu papel</h2><ul>'
-        + '<li><b>Proveedor</b>' + (d.proveedor ? esc(d.proveedor) : none) + '</li>'
-        + '<li><b>Fecha</b>' + (ds ? ds[3] + '/' + ds[2] + '/' + ds[1] : none) + '</li>'
-        + '<li><b>Importe</b>' + (d.total != null && isFinite(tot) && tot > 0 ? (eur ? fmt(tot) + ' €' : esc(fmt(tot) + ' ' + d.moneda) + ' <span class="muted">(sin rellenar)</span>') : none) + '</li></ul>';
-      if (!eur) h += '<p class="aiwarn">El importe parece estar en ' + esc(d.moneda) + '. Los gastos en otra divisa los anota administración: avísame</p>';
-      (Array.isArray(d.dudas) ? d.dudas : []).slice(0, 3).forEach(function (t) { h += '<p class="aiwarn">⚠ ' + esc(t) + '</p>'; });
+    else if (ai.view === 'summary' && d) { // los datos leídos se revisan en la tarjeta «Revisa y envía»: aquí solo los avisos
+      var eur = aiIsEur(d), tot = Number(d.total);
+      h = '<h2>' + icon('sparkle', 18) + 'Papel leído</h2><p>Los datos están en «Revisa y envía», justo debajo. Lo que no se ha podido leer sigue abierto para rellenarlo a mano.</p>';
+      if (!eur && d.total != null && isFinite(tot) && tot > 0) h += '<p class="aiwarn">El importe parece estar en ' + esc(d.moneda) + ' (' + esc(fmt(tot) + ' ' + d.moneda) + ', sin rellenar). Los gastos en otra divisa los anota administración: avísame</p>';
+      (Array.isArray(d.dudas) ? d.dudas : []).slice(0, 3).forEach(function (t) { h += '<p class="aiwarn">' + icon('warn', 14) + ' ' + esc(t) + '</p>'; });
       if (Object.keys(ai.doubt).some(function (f) { return ai.doubt[f]; })) h += '<p class="aiwarn">Revisa lo que está marcado con «revísalo» antes de enviar.</p>';
       h += btns;
     } else { c.hidden = true; c.innerHTML = ''; return; }
@@ -637,6 +914,7 @@
   /* ---------- envío ---------- */
   function validate() {
     var err = [], a = parseAmount($('amount').value);
+    $('date').max = todayISO(); // «hoy» se recalcula en cada envío: la app puede llevar días abierta
     if (!state.files.length) err.push(['btnCamera', 'Haz la foto o adjunta el archivo del papel']);
     if (!$('person').value) err.push(['person', 'Elige la persona']);
     if (needsPin() && !$('pin').value.trim()) err.push(['pin', 'Escribe tu PIN personal']);
@@ -665,7 +943,11 @@
   function submit(ev) {
     ev.preventDefault();
     var err = validate(), box = $('formError');
-    if (err.length) { box.textContent = err.map(function (e) { return '• ' + e[1] + (STEP_OF[e[0]] ? ' (paso ' + STEP_OF[e[0]] + ')' : ''); }).join('\n'); box.style.whiteSpace = 'pre-line'; box.hidden = false; var el = $(err[0][0] === 'concept' ? 'conceptTiles' : err[0][0]); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    if (err.length) {
+      box.textContent = err.map(function (e) { return '• ' + e[1] + (STEP_OF[e[0]] ? ' (paso ' + STEP_OF[e[0]] + ')' : ''); }).join('\n'); box.style.whiteSpace = 'pre-line'; box.hidden = false;
+      var fid = err[0][0], sn = STEP_OF[fid]; if (sn) setCollapsed(sn, false); if (['supplier', 'docNumber', 'nif'].indexOf(fid) >= 0) $('more').open = true; // el paso con el error se despliega antes de ir a él
+      var el = $(fid === 'concept' ? 'conceptTiles' : fid === 'ivaRate' ? 'ivaChips' : fid === 'docType' ? 'docTiles' : fid); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); return;
+    }
     box.hidden = true;
     var a = parseAmount($('amount').value);
     if (!state.clientId) state.clientId = uuid(); // se mantiene si hay que reintentar → el servidor no duplica
@@ -677,26 +959,27 @@
     };
     var info = { who: payload.data.person, eventId: payload.data.eventId, label: eventLabel(), amount: fmt(a), reimb: $('person').options[$('person').selectedIndex].dataset.reimb !== '0', sup: $('person').options[$('person').selectedIndex].dataset.sup === '1' };
     if (state.offline || !navigator.onLine) return saveLocal(payload, info);
-    busy(true, 'Subiendo gasto… no cierres la página');
-    api(Object.assign({ password: state.password, pin: needsPin() ? $('pin').value.trim() : '', force: state.force }, payload)).then(function (res) {
-      busy(false); state.force = false;
-      if (res && res.pinError) { box.textContent = res.error; box.hidden = false; $('pinStatus').textContent = res.error; $('pin').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    busy(true, 'Subiendo gasto… no cierres la página'); busyProgress(0, 1, false); state.uploading = true;
+    api(Object.assign({ password: state.password, pin: needsPin() ? $('pin').value.trim() : '', force: state.force }, payload), busyProgress).then(function (res) {
+      state.uploading = false; busy(false); state.force = false;
+      if (res && res.pinError) { box.textContent = res.error; box.hidden = false; $('pinStatus').textContent = res.error; setCollapsed(2, false); $('pin').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
       if (res && res.duplicate) { if (window.confirm(res.message + '\n\n¿Subirlo de todas formas?')) { state.force = true; submit(ev); } return; }
       if (!res || !res.ok) { box.textContent = (res && res.error) || 'No se pudo guardar. Inténtalo de nuevo.'; box.hidden = false; return; }
-      if (needsPin()) { state.pins[payload.data.person] = $('pin').value.trim(); savePins(); } state.clientId = ''; done(info, res.reimbursable !== false, false, !!res.auto);
+      if (needsPin()) { state.pins[payload.data.person] = $('pin').value.trim(); savePins(); } state.clientId = ''; rememberSupplier(payload.data.supplier, payload.data.concept); done(info, res.reimbursable !== false, false, !!res.auto);
     }).catch(function (e) {
-      busy(false);
-      if (e && e.network) saveLocal(payload, info); else { box.textContent = 'Error: ' + (e && e.message); box.hidden = false; }
+      state.uploading = false; busy(false);
+      if (e && e.network) saveLocal(payload, info); else { state.force = false; box.textContent = 'Error: ' + (e && e.message); box.hidden = false; }
     });
   }
   function saveLocal(payload, info) {
-    var item = Object.assign({ savedAt: Date.now(), info: info, pin: needsPin() ? $('pin').value.trim() : '' }, payload); // el PIN escrito sin cobertura viaja con el gasto
-    return qPut(item).then(function () { state.clientId = ''; done(info, info.reimb, true); renderQueue(); });
+    var item = Object.assign({ savedAt: Date.now(), info: info, pin: needsPin() ? $('pin').value.trim() : '', tries: 0, nextTry: 0, forceSend: !!state.force }, payload); // el PIN escrito sin cobertura viaja con el gasto; si ya confirmó el duplicado, se envía forzado
+    state.force = false;
+    return qPut(item).then(function () { state.clientId = ''; rememberSupplier(payload.data.supplier, payload.data.concept); done(info, info.reimb, true); renderQueue(); });
   }
   function done(info, reimb, local, auto) {
     clearTimeout(ai.timer); ai.seq++; // ya no hace falta ninguna lectura pendiente
     rememberEvent(info.who, info.eventId);
-    $('doneIcon').textContent = local ? '⏳' : '✔';
+    $('doneIcon').innerHTML = icon(local ? 'clock' : 'check', 38);
     $('doneTitle').textContent = local ? 'Guardado en el móvil' : 'Gasto guardado';
     $('doneSummary').textContent = info.who + ' · ' + info.label + ' · ' + info.amount + ' €';
     var n = $('doneNote');
@@ -706,12 +989,12 @@
     n.hidden = false; $('doneAuto').hidden = !(auto && !local); show('doneView');
   }
   function resetForAnother() {
-    state.files = []; state.clientId = ''; state.ivaAuto = false; state.clubAuto = false; state.clubPrev = ''; state.eventManual = false; renderThumbs(); aiReset();
-    $('ivaSuggest').hidden = true;
+    state.files.forEach(releaseFile); state.files = []; state.clientId = ''; state.force = false; state.ivaAuto = false; state.clubAuto = false; state.clubPrev = ''; state.eventManual = false; state.supAuto = false; renderThumbs(); aiReset();
+    $('ivaSuggest').hidden = true; $('conceptSuggest').hidden = true; $('conceptSuggest').textContent = '';
     ['amount', 'supplier', 'docNumber', 'notes'].forEach(function (i) { $(i).value = ''; });
     ['docType', 'ivaRate', 'inClub', 'forWhom', 'irpfRate', 'irpfOther', 'mb21', 'mb10', 'mb4', 'mb0', 'mc21', 'mc10', 'mc4'].forEach(function (i) { $(i).value = ''; if ($(i).dataset) delete $(i).dataset.manual; });
     $('ivaMulti').hidden = true;
-    $('nif').value = ''; $('concept').value = ''; syncConceptTiles(); $('date').value = ''; updateDoc(); $('ivaCalc').hidden = true; $('irpfBox').hidden = true; $('irpfWarn').hidden = true; $('forWhomBox').hidden = true; $('formError').hidden = true; $('more').open = false; applyEvent(); updateStep2(); show('formView');
+    $('nif').value = ''; $('concept').value = ''; syncConceptTiles(); $('date').value = ''; updateDoc(); $('ivaCalc').hidden = true; $('irpfBox').hidden = true; $('irpfWarn').hidden = true; $('forWhomBox').hidden = true; $('formError').hidden = true; $('more').open = false; applyEvent(); leaveReview(); updateSteps(); show('formView');
   }
 
   /* ---------- envío de la cola ---------- */
@@ -720,47 +1003,120 @@
     if (!state.password || !navigator.onLine) return Promise.resolve();
     state.flushing = true;
     return qAll().then(function (items) {
-      var sent = 0, badPins = {};
-      return items.filter(function (i) { return !i.failedMsg; }).reduce(function (p, it) {
+      var sent = 0, badPins = {}, now = Date.now();
+      return items.filter(function (i) { return !i.failedMsg && !(i.nextTry > now); }).reduce(function (p, it) { // los que esperan su turno (espera creciente) se saltan
         return p.then(function (stop) {
           if (stop) return true;
           var pinV = it.pin || state.pins[it.data.person] || '';
-          if (!pinV && personNeedsPin(it.data.person)) { toast('Falta el PIN de ' + it.data.person + ': ábrelo en «Subir gasto» y escríbelo para enviar los pendientes.'); return true; } // sin PIN no se envía: cada intento vacío cuenta como fallo y bloquea
+          if (!pinV && personNeedsPin(it.data.person)) { // sin PIN no se envía (cada intento vacío cuenta como fallo y bloquea); el aviso, una vez por sesión, y no frena a los demás
+            if (!state.pinWarned) { state.pinWarned = true; toast('Falta el PIN de ' + it.data.person + ': ábrelo en «Subir gasto» y escríbelo para enviar los pendientes.'); }
+            return false;
+          }
           var bad = it.data.person + '|' + pinV;
           if (badPins[bad]) return failPin(it).then(function () { return false; }); // mismo PIN que ya falló: no se vuelve a probar (evita bloquear el PIN)
-          var body = Object.assign({}, it, { password: state.password, pin: pinV, force: !!it.forceSend }); delete body.info; delete body.savedAt; delete body.dupe; delete body.forceSend; delete body.failedMsg; delete body.pinFail;
+          var body = Object.assign({}, it, { password: state.password, pin: pinV, force: !!it.forceSend }); delete body.info; delete body.savedAt; delete body.dupe; delete body.forceSend; delete body.failedMsg; delete body.pinFail; delete body.tries; delete body.nextTry;
+          state.sending = it.clientId; renderQueue(); // el panel de la cola muestra «Enviando…» en ese gasto
           return api(body).then(function (res) {
+            state.sending = '';
             if (res && res.ok) { sent++; return qDel(it.clientId).then(function () { return false; }); }
             if (res && res.duplicate) { it.failedMsg = 'Posible duplicado (' + (res.message || 'ya hay un gasto igual') + ')'; it.dupe = true; return qPut(it).then(function () { return false; }); }
             if (res && res.pinError) { badPins[bad] = 1; return failPin(it).then(function () { return false; }); }
-            if (res && /Clave incorrecta/.test(res.error || '')) { toast('La clave ha cambiado: vuelve a entrar para enviar los pendientes.'); return true; }
+            if (res && /Clave incorrecta/.test(res.error || '')) { if (!state.pwWarned) { state.pwWarned = true; sessionLost('La clave del equipo ha cambiado: vuelve a entrar con la nueva para enviar los gastos pendientes.'); } return true; }
             it.failedMsg = (res && res.error) || 'Error'; return qPut(it).then(function () { return false; });
-          }).catch(function () { state.offline = false; return true; }); // sin cobertura: se reintenta luego
+          }).catch(function (e) {
+            state.sending = '';
+            if (e && e.server) { it.failedMsg = e.message; return qPut(it).then(function () { return false; }); } // fallo del servidor: queda con error, sin reintentos automáticos
+            state.offline = false; // sin cobertura: espera creciente (1, 2, 5, 15, 60 min) y, tras varios intentos, se para hasta que la persona pulse Reintentar
+            it.tries = (it.tries || 0) + 1; it.nextTry = Date.now() + RETRY_MIN[Math.min(it.tries - 1, RETRY_MIN.length - 1)] * 60000;
+            if (it.tries >= MAX_TRIES) it.failedMsg = 'No se ha podido enviar tras varios intentos: pulsa Reintentar';
+            return qPut(it).then(function () { return true; });
+          });
         });
-      }, Promise.resolve(false)).then(function () { if (sent) toast('✔ ' + sent + ' gasto' + (sent > 1 ? 's' : '') + ' enviado' + (sent > 1 ? 's' : '') + ' desde el móvil'); });
-    }).catch(function () {}).then(function () { state.flushing = false; renderQueue(); if (state.again) { state.again = false; return flushQueue(); } });
+      }, Promise.resolve(false)).then(function () { if (sent) toast(sent + ' gasto' + (sent > 1 ? 's' : '') + ' enviado' + (sent > 1 ? 's' : '') + ' desde el móvil'); });
+    }).catch(function () {}).then(function () { state.flushing = false; state.sending = ''; renderQueue(); if (state.again) { state.again = false; return flushQueue(); } });
   }
   var PIN_FAIL = 'El PIN no es correcto. Abre el gasto, escribe tu PIN y reenvíalo';
   function failPin(it) { // queda como fallido y NO se reintenta solo hasta que la persona lo corrija o lo reenvíe
     it.failedMsg = PIN_FAIL; it.pinFail = true; return qPut(it);
   }
-  function retryFailed(person, onlyPin) { // person vacío = todos los fallidos; los de PIN solo se reenvían si ya hay un PIN comprobado
+  function retryFailed(person, onlyPin, id) { // person vacío = todos los fallidos; los de PIN solo se reenvían si ya hay un PIN comprobado. «Reintentar» también pone a cero la espera de los que aguardan. id: solo ese gasto (botón por gasto del panel)
     return qAll().then(function (items) {
       var missing = false;
-      return Promise.all(items.filter(function (i) { return i.failedMsg && (!person || i.data.person === person) && (!onlyPin || i.pinFail); }).map(function (i) {
-        if (i.pinFail) { if (!state.pins[i.data.person] && personNeedsPin(i.data.person)) { missing = true; return null; } delete i.pin; delete i.pinFail; }
-        delete i.failedMsg; return qPut(i);
+      return Promise.all(items.map(function (i) {
+        if (id && i.clientId !== id) return null;
+        if (i.failedMsg && (!person || i.data.person === person) && (!onlyPin || i.pinFail)) {
+          if (i.pinFail) { if (!state.pins[i.data.person] && personNeedsPin(i.data.person)) { missing = true; return null; } delete i.pin; delete i.pinFail; }
+          i.failedMsg = ''; i.tries = 0; i.nextTry = 0; return qPut(i);
+        }
+        if (!person && !onlyPin && !i.failedMsg && (i.tries || i.nextTry)) { i.tries = 0; i.nextTry = 0; return qPut(i); }
+        return null;
       })).then(function () { if (missing) toast('Para reenviar el gasto con el PIN mal: elige tu nombre en «Subir gasto», escribe tu PIN y vuelve a pulsar Reintentar.'); });
     }).then(function () { renderQueue(); return flushQueue(); });
   }
 
   /* ---------- Mis gastos ---------- */
-  var mine = { res: null, local: [], person: '', status: '', event: '' };
+  var mine = { res: null, local: [], person: '', status: '', event: '', group: 'event' }; // group: barras por evento o por mes
+  var MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  function monthLabel(ym) { var m = /^(\d{4})-(\d{2})/.exec(String(ym || '')); return m ? MONTHS[Number(m[2]) - 1] + ' ' + m[1] : 'Sin fecha'; }
+  // Gráficos de «Mis gastos» (SVG dibujado a mano, solo con la respuesta del servidor; los anulados no cuentan)
+  function mineCharts(items, reimb) {
+    var live = (items || []).filter(function (i) { return i.status !== 'Anulado'; });
+    if (!live.length) return '<p class="muted small nochart">Sin gastos todavía: aquí verás el resumen cuando subas el primero.</p>';
+    var pend = 0, paid = 0, h = '';
+    live.forEach(function (i) { var a = Number(i.amount) || 0; if (i.status === 'Pendiente') pend += a; else if (i.status === 'Liquidado') paid += a; });
+    var tot = Math.round((pend + paid) * 100) / 100;
+    if (tot > 0) { // barra apilada pendiente / liquidado
+      var pp = Math.round(pend / tot * 100), pq = 100 - pp, w1 = pend / tot * 100, lab = 'Pendiente ' + fmt(pend) + ' € (' + pp + ' %) y liquidado ' + fmt(paid) + ' € (' + pq + ' %)';
+      h += '<div class="mchart"><p class="mct">Pendiente y liquidado</p><svg class="stack" viewBox="0 0 100 12" preserveAspectRatio="none" role="img" aria-label="' + esc(lab) + '"><title>' + esc(lab) + '</title>'
+        + (pend > 0 ? '<rect x="0" y="0" width="' + w1.toFixed(2) + '" height="12" class="sp"><title>Pendiente: ' + esc(fmt(pend)) + ' €</title></rect>' : '')
+        + (paid > 0 ? '<rect x="' + w1.toFixed(2) + '" y="0" width="' + (100 - w1).toFixed(2) + '" height="12" class="sq"><title>Liquidado: ' + esc(fmt(paid)) + ' €</title></rect>' : '') + '</svg>'
+        + '<div class="legend"><span><i class="lp"></i>Pendiente <b>' + fmt(pend) + ' €</b> · ' + pp + ' %</span><span><i class="lq"></i>Liquidado <b>' + fmt(paid) + ' €</b> · ' + pq + ' %</span></div></div>';
+    }
+    // barras por evento o por mes
+    var groups = {}, order = [], byMonth = mine.group === 'month';
+    live.forEach(function (i) { var k = byMonth ? (String(i.date || '').slice(0, 7) || '0000-00') : (i.event || 'Sin evento'); if (!groups[k]) { groups[k] = { k: k, a: 0, n: 0 }; order.push(k); } groups[k].a += Number(i.amount) || 0; groups[k].n++; });
+    var rows = order.map(function (k) { return groups[k]; });
+    rows.sort(byMonth ? function (a, b) { return a.k < b.k ? -1 : 1; } : function (a, b) { return b.a - a.a; });
+    var W = Math.max(280, Math.min(560, ($('mineBody').clientWidth || 320) - 34)), LW = Math.round(W * 0.36), VW = 74, RH = 30, H = rows.length * RH, max = rows.reduce(function (m, r) { return Math.max(m, r.a); }, 0) || 1;
+    var title = byMonth ? 'Gastos por mes' : 'Gastos por evento', desc = rows.map(function (r) { return (byMonth ? monthLabel(r.k) : r.k) + ' ' + fmt(r.a) + ' €'; }).join('; ');
+    var svg = '<svg class="bars" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(title + ': ' + desc) + '">';
+    rows.forEach(function (r, i) {
+      var y = i * RH, bw = Math.max(3, Math.round((W - LW - VW) * r.a / max)), lbl = byMonth ? monthLabel(r.k) : r.k;
+      svg += '<g><title>' + esc(lbl + ': ' + fmt(r.a) + ' € (' + r.n + ' gasto' + (r.n === 1 ? '' : 's') + ')') + '</title><text x="0" y="' + (y + 19) + '" class="bl">' + esc(trunc(lbl, Math.max(10, Math.round(LW / 7.2)))) + '</text><rect x="' + LW + '" y="' + (y + 7) + '" width="' + bw + '" height="16" rx="4" class="br"/><text x="' + (LW + bw + 6) + '" y="' + (y + 19) + '" class="bv">' + esc(fmt(r.a)) + ' €</text></g>';
+    });
+    svg += '</svg>';
+    h += '<div class="mchart"><div class="mchead"><p class="mct">' + title + '</p><div class="chips gsel" role="radiogroup" aria-label="Agrupar"><button type="button" class="chip' + (byMonth ? '' : ' on') + '" role="radio" aria-checked="' + (byMonth ? 'false' : 'true') + '" data-g="event">Por evento</button><button type="button" class="chip' + (byMonth ? ' on' : '') + '" role="radio" aria-checked="' + (byMonth ? 'true' : 'false') + '" data-g="month">Por mes</button></div></div>' + svg + '</div>';
+    // última liquidación
+    if (reimb) {
+      var paidItems = live.filter(function (i) { return i.status === 'Liquidado' && i.paidOn; }), last = '';
+      paidItems.forEach(function (i) { var k = isoKey(i.paidOn); if (k > last) last = k; });
+      if (last) { var sum = paidItems.filter(function (i) { return isoKey(i.paidOn) === last; }).reduce(function (a, i) { return a + (Number(i.amount) || 0); }, 0); h += '<div class="tiles"><div class="tile full lastpay"><small>Última liquidación</small><b>' + fmt(sum) + ' €</b><span class="muted">' + esc(dmy(last)) + '</span></div></div>'; }
+      else h += '<div class="tiles"><div class="tile full lastpay"><small>Última liquidación</small><span class="muted">Todavía no hay ninguna liquidación.</span></div></div>';
+    }
+    return h;
+  }
+  function mineNeedsPin() { return !!$('minePerson').value && personNeedsPin($('minePerson').value); }
+  function onMinePersonChange() { // la pestaña tiene su propio nombre y PIN; el PIN se precarga si ya se escribió en «Subir gasto» (nunca se guarda en el móvil)
+    var p = $('minePerson').value;
+    if (p) lsSet('gx.person', p);
+    $('minePinBox').hidden = !mineNeedsPin();
+    if (mineNeedsPin()) $('minePin').value = ($('person').value === p && $('pin').value.trim()) || state.pins[p] || state.mpin || ''; else $('minePin').value = '';
+    if (mine.person && mine.person !== p) { mine.res = null; $('mineBody').innerHTML = ''; }
+  }
+  function openMine() {
+    show('mineView');
+    if (!$('minePerson').value && $('person').value) { $('minePerson').value = $('person').value; onMinePersonChange(); }
+    else if (mineNeedsPin() && !$('minePin').value && $('person').value === $('minePerson').value && $('pin').value.trim()) $('minePin').value = $('pin').value.trim();
+    if (mine.res && mine.person === $('minePerson').value) { renderMine(); return; }
+    if ($('minePerson').value && (!mineNeedsPin() || $('minePin').value.trim())) loadMine();
+    else $('mineBody').innerHTML = '<p class="empty">Elige tu nombre' + (mineNeedsPin() || !$('minePerson').value ? ', escribe tu PIN' : '') + ' y pulsa «Ver mis gastos».</p>';
+  }
   function loadMine() {
-    var person = $('person').value, pin = needsPin() ? $('pin').value.trim() : '', body = $('mineBody');
-    if (!person || (needsPin() && !pin)) { body.innerHTML = '<p class="empty">Elige tu nombre y escribe tu PIN en «Subir gasto» para ver tus gastos.</p>'; return; }
+    var person = $('minePerson').value, pin = mineNeedsPin() ? $('minePin').value.trim() : '', body = $('mineBody');
+    if (!person) { body.innerHTML = '<p class="empty">Elige tu nombre para ver tus gastos.</p>'; return; }
+    if (mineNeedsPin() && !pin) { body.innerHTML = '<p class="empty">Escribe tu PIN personal para ver tus gastos.</p>'; $('minePin').focus(); return; }
     body.innerHTML = '<p class="empty">Cargando…</p>';
-    Promise.all([api({ action: 'mine', password: state.password, person: person, pin: pin }).catch(function (e) { return { ok: false, error: e.message, network: true }; }), qAll()]).then(function (r) {
+    Promise.all([api({ action: 'mine', password: state.password, person: person, pin: pin }).catch(function (e) { return { ok: false, error: e.message, network: !!(e && e.network) }; }), qAll()]).then(function (r) {
       if (mine.person !== person) { mine.status = ''; mine.event = ''; }
       mine.person = person; mine.res = r[0]; mine.local = r[1].filter(function (i) { return i.data.person === person; });
       renderMine();
@@ -768,18 +1124,22 @@
   }
   function renderMine() {
     var res = mine.res, person = mine.person, body = $('mineBody'), html = '';
-    if (!res.ok) html += '<p class="warn">' + esc(res.network ? 'Sin conexión: no se puede consultar el servidor.' : res.error) + '</p>';
-    if (res.ok && res.master) html += '<p class="muted small" style="margin-bottom:8px">Consulta con PIN maestro: estás viendo los gastos de ' + esc(res.person) + '.</p>';
+    if (!res.ok) html += '<p class="warn">' + esc(res.network ? 'Sin conexión: no se puede consultar el servidor. Solo se muestran los gastos guardados en este móvil.' : (res.error || 'No se pudo consultar')) + '</p>';
+    else if (res.master) html += '<p class="muted small" style="margin-bottom:8px">Consulta con PIN maestro: estás viendo los gastos de ' + esc(res.person) + '.</p>';
     else if (res.reimbursable) html += '<div class="tiles"><div class="tile main full"><small>' + (res.supplier ? 'Pendiente de pago a proveedores' : 'Pendiente de cobro') + '</small><b>' + fmt(res.pending) + ' €</b></div><div class="tile"><small>Ya liquidado</small><b>' + fmt(res.paid) + ' €</b></div><div class="tile"><small>Total subido</small><b>' + fmt(res.total) + ' €</b></div></div>';
     else html += '<div class="tiles"><div class="tile main full"><small>Pagado con la tarjeta del club (no se liquida)</small><b>' + fmt(res.total) + ' €</b></div></div>';
+    if (res.ok) html += mineCharts(res.items || [], !!res.reimbursable);
     var all = [];
-    mine.local.forEach(function (i) { all.push({ event: i.info.label, status: 'Sin enviar', amount: Number(i.data.amount) || 0, li: '<li><span class="t">' + esc(i.info.label) + '</span><span class="a">' + fmt(i.data.amount) + ' €</span><span class="s">' + esc(i.data.concept) + ' · ' + esc(i.data.date) + '</span><span class="s" style="text-align:right"><span class="pill local">Sin enviar</span></span></li>' }); });
+    mine.local.forEach(function (i) { all.push({ event: i.info.label, status: 'Sin enviar', amount: Number(i.data.amount) || 0, li: '<li><span class="t">' + esc(i.info.label) + '</span><span class="a">' + fmt(i.data.amount) + ' €</span><span class="s">' + esc(i.data.concept) + ' · ' + esc(dmy(i.data.date)) + '</span><span class="s" style="text-align:right"><span class="pill local">Sin enviar</span></span></li>' }); });
     if (res.ok) res.items.forEach(function (i) {
-      var cls = i.status === 'Pendiente' ? 'pend' : (i.status === 'Liquidado' ? 'paid' : ''), extra = i.status === 'Liquidado' && i.paidOn ? ' · ' + esc(i.paidOn) : '';
+      var cls = i.status === 'Pendiente' ? 'pend' : (i.status === 'Liquidado' ? 'paid' : ''), extra = i.status === 'Liquidado' && i.paidOn ? ' · ' + esc(dmy(i.paidOn)) : '';
       var rv = i.status !== 'Pendiente' ? '' : (i.review === 'Revisado' ? ' <span class="pill paid">Revisado</span>' : (i.review === 'Incidencia' ? ' <span class="pill warnx">Incidencia: ' + esc(String(i.reviewNote || '').replace(/^\d{4}-\d{2}-\d{2}( · )?/, '')) + '</span>' : ' <span class="pill">En revisión</span>'));
-      all.push({ event: i.event, status: i.status, amount: Number(i.amount) || 0, li: '<li><span class="t">' + esc(i.event) + '</span><span class="a">' + fmt(i.amount) + ' €</span><span class="s">' + esc(i.concept) + (i.supplier ? ' · ' + esc(i.supplier) : '') + ' · ' + esc(i.date) + (i.irpf ? ' · IRPF −' + fmt(i.irpf) + ' € (neto ' + fmt(i.net) + ' €)' : '') + '</span><span class="s" style="text-align:right"><span class="pill ' + cls + '">' + esc(i.status) + '</span>' + extra + rv + '</span></li>' });
+      all.push({ event: i.event, status: i.status, amount: Number(i.amount) || 0, li: '<li><span class="t">' + esc(i.event) + '</span><span class="a">' + fmt(i.amount) + ' €</span><span class="s">' + esc(i.concept) + (i.supplier ? ' · ' + esc(i.supplier) : '') + ' · ' + esc(dmy(i.date)) + (i.irpf ? ' · IRPF −' + fmt(i.irpf) + ' € (neto ' + fmt(i.net) + ' €)' : '') + '</span><span class="s" style="text-align:right"><span class="pill ' + cls + '">' + esc(i.status) + '</span>' + extra + rv + '</span></li>' });
     });
-    if (!all.length) { body.innerHTML = html + (res.ok ? '<p class="empty">Todavía no hay gastos de ' + esc(person) + '.</p>' : ''); return; }
+    function wire() { // conmutador por evento / por mes de los gráficos
+      Array.prototype.forEach.call(body.querySelectorAll('.chip[data-g]'), function (b) { b.addEventListener('click', function () { mine.group = b.dataset.g; renderMine(); }); });
+    }
+    if (!all.length) { body.innerHTML = html + (res.ok ? '<p class="empty">Todavía no hay gastos de ' + esc(person) + '.</p>' : ''); wire(); return; }
     var sts = [], evs = [];
     all.forEach(function (x) { if (sts.indexOf(x.status) < 0) sts.push(x.status); if (evs.indexOf(x.event) < 0) evs.push(x.event); });
     if (sts.indexOf(mine.status) < 0) mine.status = '';
@@ -790,17 +1150,19 @@
     var tot = shown.reduce(function (a, x) { return a + x.amount; }, 0);
     html += '<p class="mine-sum">' + shown.length + ' gasto' + (shown.length === 1 ? '' : 's') + ' · <b>' + fmt(tot) + ' €</b>' + ((mine.status || mine.event) ? ' <span class="muted">(filtrado)</span>' : '') + '</p>';
     html += shown.length ? '<ul class="items">' + shown.map(function (x) { return x.li; }).join('') + '</ul>' : '<p class="empty">Ningún gasto con ese filtro.</p>';
-    body.innerHTML = html;
-    Array.prototype.forEach.call(body.querySelectorAll('.chip'), function (b) { b.addEventListener('click', function () { mine.status = b.dataset.st; renderMine(); }); });
+    body.innerHTML = html; wire();
+    Array.prototype.forEach.call(body.querySelectorAll('.chip[data-st]'), function (b) { b.addEventListener('click', function () { mine.status = b.dataset.st; renderMine(); }); });
     var se = $('mineEvent'); if (se) se.addEventListener('change', function () { mine.event = se.value; renderMine(); });
   }
 
   /* ---------- servidor simulado (solo ?mock=1) ---------- */
   var mockDb = /[?&]seed=1/.test(location.search) ? [ // datos de ejemplo solo en modo demo (?mock=1&seed=1)
-    { id: 'D1', clientId: 'a', reimb: true, date: '2026-11-05', event: 'Leyenda de Tartessos · 21–24 ene', concept: 'Diésel', supplier: 'Repsol', amount: 14, person: 'Persona A', status: 'Liquidado' },
+    { id: 'D1', clientId: 'a', reimb: true, date: '2026-11-05', event: 'Leyenda de Tartessos · 21–24 ene', concept: 'Diésel', supplier: 'Repsol', amount: 14, person: 'Persona A', status: 'Liquidado', paidOn: '2026-11-30' },
     { id: 'D2', clientId: 'b', reimb: true, date: '2026-11-11', event: 'Leyenda de Tartessos · 21–24 ene', concept: 'Hotel/Apartamentos', supplier: 'Hotel Sol', amount: 186.16, person: 'Persona A', status: 'Pendiente' },
     { id: 'D3', clientId: 'c', reimb: true, date: '2026-11-18', event: 'Mediterranean Epic · 4 feb', concept: 'Comida', supplier: 'Bar Pepe', amount: 42.5, person: 'Persona A', status: 'Pendiente' },
-    { id: 'D4', clientId: 'd', reimb: true, date: '2026-11-20', event: 'Mediterranean Epic · 4 feb', concept: 'Peajes/Parking', supplier: '', amount: 9.8, person: 'Persona A', status: 'Liquidado' }] : [];
+    { id: 'D4', clientId: 'd', reimb: true, date: '2026-11-20', event: 'Mediterranean Epic · 4 feb', concept: 'Peajes/Parking', supplier: '', amount: 9.8, person: 'Persona A', status: 'Liquidado', paidOn: '2026-12-10' },
+    { id: 'D5', clientId: 'e', reimb: true, date: '2026-12-02', event: 'Gastos generales (sin evento)', concept: 'Supermercado', supplier: 'Mercadona', amount: 23.4, person: 'Persona A', status: 'Anulado' },
+    { id: 'D6', clientId: 'f', reimb: true, date: '2026-12-04', event: 'Mediterranean Epic · 4 feb', concept: 'Diésel', supplier: 'Repsol', amount: 61.3, person: 'Persona A', status: 'Liquidado', paidOn: '2026-12-10' }] : [];
   function mockAiPresets() { // respuestas de ejemplo de la lectura (también en window.__mockAiPresets para pruebas)
     var f = todayISO(); if (f > '2026-11-14') f = '2026-11-14';
     var base = function (o) { return { ok: true, remaining: 18, data: Object.assign({ legible: true, tipoDocumento: null, proveedor: null, nifEmisor: null, nifValido: null, numeroDocumento: null, fecha: null, total: null, moneda: 'EUR', iva: [], aNombreDelClub: null, concepto: null, notas: '', dudas: [] }, o) }; };
@@ -814,10 +1176,15 @@
     };
     window.__mockAiPresets = window.__mockAiPresets || P; return P;
   }
-  function mockApi(body) {
+  function mockApi(body, onProgress) { // onProgress: en «submit» simula una subida por tramos (progreso real en producción vía XHR)
     return new Promise(function (res, rej) {
       (window.__mockLog = window.__mockLog || []).push({ action: body.action, env: body.env, pin: body.pin, data: body.data, files: (body.files || []).map(function (f) { return { name: f.name, mime: f.mime, len: String(f.base64 || '').length }; }) }); // solo demo: permite comprobar qué se envía
       var aiRes = null, delay = 350;
+      if (body.action === 'submit' && onProgress && !window.__mockOffline) {
+        var total = JSON.stringify(body).length, steps = 8, k = 0, tick = typeof window.__mockUploadMs === 'number' ? window.__mockUploadMs : 180;
+        delay = steps * tick + 600;
+        (function up() { k++; if (k < steps) { onProgress(Math.round(total * k / steps), total, false); setTimeout(up, tick); } else onProgress(total, total, true); })();
+      }
       if (body.action === 'extract') { // lectura simulada: window.__mockAi (objeto o función(body, n) con la respuesta completa) y window.__mockAiDelay (ms o función(n))
         var aiN = window.__mockAiCalls = (window.__mockAiCalls || 0) + 1, aiR = window.__mockAi, aiD = window.__mockAiDelay;
         if (typeof aiR === 'function') aiR = aiR(body, aiN);
@@ -830,7 +1197,7 @@
         if (['pin', 'submit', 'mine'].indexOf(body.action) >= 0 && (body.action === 'submit' ? body.data.person : body.person) !== 'Tarjeta empresa' && body.pin !== '123456') return res({ ok: false, pinError: true, error: 'PIN incorrecto (modo demo: 123456)' });
         if (body.action === 'pin') return res({ ok: true, salary: body.person === 'Persona A' });
         if (body.action === 'submit' && window.__mockDup && !body.force) return res({ ok: false, duplicate: true, message: 'Ya hay un gasto igual (demo).' });
-        if (body.action === 'login') return res({ ok: true, config: { ai: !window.__mockNoAi,
+        if (body.action === 'login') return res({ ok: true, config: { ai: !window.__mockNoAi, docTypes: Array.isArray(window.__mockDocTypes) ? window.__mockDocTypes : undefined, // window.__mockDocTypes: lista de tipos de documento para probar los chips extra
           persons: ['Tarjeta empresa', 'Persona A', 'Persona B', 'Persona C'].map(function (n) { return { name: n, reimbursable: n !== 'Tarjeta empresa', noPin: n === 'Tarjeta empresa' }; }),
           events: [{ id: 'e1', label: 'Evento de ejemplo 1', quarter: 1 }, { id: 'e2', label: 'Evento de ejemplo 2', quarter: 2 }, { id: 'proy', label: 'Proyecto de ejemplo (todo el año)', quarter: 0, project: true }, { id: 'general', label: 'Gastos generales (sin evento)', quarter: 0 }],
           concepts: ['Vuelos/Barco', 'Diésel', 'Peajes/Parking', 'Comida', 'Hotel/Apartamentos', 'Supermercado', 'Otros', 'Honorarios profesionales', 'Media/Filmaker', 'Social media'],
@@ -839,13 +1206,14 @@
         if (body.action === 'submit') {
           var dup = mockDb.filter(function (x) { return x.clientId === body.clientId; })[0]; if (dup) return res({ ok: true, id: dup.id, already: true, reimbursable: dup.reimb });
           var id = 'DEMO-' + (mockDb.length + 1), reimb = body.data.person !== 'Tarjeta empresa';
-          mockDb.push({ id: id, clientId: body.clientId, reimb: reimb, date: body.data.date, event: body.data.eventId, concept: body.data.concept, supplier: body.data.supplier, amount: body.data.amount, person: body.data.person, status: reimb ? 'Pendiente' : 'No aplica' });
+          var evLabel = { e1: 'Evento de ejemplo 1', e2: 'Evento de ejemplo 2', proy: 'Proyecto de ejemplo (todo el año)', general: 'Gastos generales (sin evento)' }[body.data.eventId] || body.data.eventId; // como el servidor real: «mine» devuelve la etiqueta del evento
+          mockDb.push({ id: id, clientId: body.clientId, reimb: reimb, date: body.data.date, event: evLabel, concept: body.data.concept, supplier: body.data.supplier, amount: body.data.amount, person: body.data.person, status: reimb ? 'Pendiente' : 'No aplica', paidOn: '' });
           console.log('[demo] gasto guardado', id, body.data); return res({ ok: true, id: id, reimbursable: reimb, auto: !!window.__mockAuto });
         }
         if (body.action === 'mine') {
           var mine = mockDb.filter(function (x) { return x.person === body.person; }), sum = function (st) { return mine.filter(function (x) { return x.status === st; }).reduce(function (a, x) { return a + x.amount; }, 0); };
           return res({ ok: true, person: body.person, reimbursable: body.person !== 'Tarjeta empresa', pending: sum('Pendiente'), paid: sum('Liquidado'), total: mine.reduce(function (a, x) { return a + x.amount; }, 0), count: mine.length,
-            items: mine.map(function (x) { return { date: x.date, event: x.event, concept: x.concept, supplier: x.supplier, amount: x.amount, status: x.status, paidOn: '' }; }) });
+            items: mine.map(function (x) { return { date: x.date, event: x.event, concept: x.concept, supplier: x.supplier, amount: x.amount, status: x.status, paidOn: x.paidOn || '' }; }) });
         }
         res({ ok: false, error: 'Acción desconocida' });
       }, delay);
@@ -857,16 +1225,39 @@
   $('password').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('loginBtn').click(); });
   $('logout').addEventListener('click', function () { clearSession(); state.password = ''; $('password').value = ''; $('queueBanner').hidden = true; show('loginView'); });
   $('tabUpload').addEventListener('click', function () { show('formView'); });
-  $('tabMine').addEventListener('click', function () { show('mineView'); loadMine(); });
+  $('tabMine').addEventListener('click', openMine);
+  $('minePerson').addEventListener('change', onMinePersonChange);
+  $('mineBtn').addEventListener('click', loadMine);
+  $('minePin').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); loadMine(); } });
   $('pin').addEventListener('change', verifyPin); $('pin').addEventListener('input', updateStep2);
   $('person').addEventListener('change', onPersonChange);
   $('aiCard').addEventListener('click', aiCardClick);
   ['date', 'amount', 'supplier', 'nif', 'docNumber'].forEach(function (i) { $(i).addEventListener('input', function () { aiTouch(i); }); }); // marcar como «tocado a mano»
-  $('date').addEventListener('change', function () { aiTouch('date'); }); $('docType').addEventListener('change', function () { aiTouch('docType'); }); $('inClub').addEventListener('change', function () { aiTouch('inClub'); }); $('concept').addEventListener('change', function () { aiTouch('concept'); });
+  $('date').addEventListener('change', function () { aiTouch('date'); }); $('docType').addEventListener('change', function () { aiTouch('docType'); }); $('inClub').addEventListener('change', function () { aiTouch('inClub'); }); $('concept').addEventListener('change', function () { aiTouch('concept'); onConceptUser(); });
+  var supTimer = null; $('supplier').addEventListener('input', function () { clearTimeout(supTimer); supTimer = setTimeout(suggestConcept, 300); }); // concepto sugerido por el proveedor
+  // pasos: marca de completado y resumen en cada cambio; cabecera que pliega/despliega; «Hecho, plegar»; «Cambiar» de la tarjeta de revisión
+  $('expenseForm').addEventListener('input', updateSteps); $('expenseForm').addEventListener('change', updateSteps);
+  $('expenseForm').addEventListener('click', function (ev) {
+    var t = ev.target, head = t.closest ? t.closest('.step') : null, cl = t.closest ? t.closest('.sdone') : null, rb = t.closest ? t.closest('.rbtn') : null;
+    if (head) { var n = Number(head.parentNode.dataset.step); setCollapsed(n, !isCollapsed(n)); return; }
+    if (cl) { setCollapsed(Number(cl.dataset.close), true); $('reviewCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    if (rb) { var s = rb.dataset.step; openStep(s === 'more' ? 'more' : Number(s), rb.dataset.focus); }
+  });
+  $('expenseForm').addEventListener('keydown', function (ev) { var head = ev.target.closest ? ev.target.closest('.step') : null; if (head && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); var n = Number(head.parentNode.dataset.step); setCollapsed(n, !isCollapsed(n)); } });
+  // cola: chip de la cabecera y botones por gasto
+  $('queueChip').addEventListener('click', function () { state.qOpen = !state.qOpen; $('queueBanner').hidden = !state.qOpen; this.setAttribute('aria-expanded', state.qOpen ? 'true' : 'false'); if (state.qOpen) renderQueue(); });
+  $('queueList').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('button[data-act]') : null, li = b && b.closest('li'); if (!b || !li) return;
+    var id = li.dataset.id;
+    if (b.dataset.act === 'retry') { if (!navigator.onLine) toast('Aún no hay cobertura'); state.offline = false; retryFailed('', false, id); }
+    else if (b.dataset.act === 'force') forceQueued(id);
+    else if (b.dataset.act === 'discard') { if (window.confirm('¿Descartar este gasto de la cola? Se perderá, con sus fotos.')) discardQueued(id); }
+  });
+  $('updateBtn').addEventListener('click', function () { location.reload(); });
   ['mb21', 'mb10', 'mb4', 'mb0', 'mc21', 'mc10', 'mc4'].forEach(function (i) { $(i).addEventListener('input', function () { aiTouch('iva'); }); });
   ['mb21', 'mb10', 'mb4', 'mb0'].forEach(function (i) { $(i).addEventListener('input', updateMulti); }); ['mc21', 'mc10', 'mc4'].forEach(function (i) { $(i).addEventListener('input', function () { $(i).dataset.manual = $(i).value.trim() ? '1' : ''; updateMulti(); }); });
   $('docType').addEventListener('change', updateDoc); $('nif').addEventListener('input', updateNif); $('amount').addEventListener('input', updateIva); $('ivaRate').addEventListener('change', onIvaChange); $('event').addEventListener('change', function () { state.eventManual = true; updateEventHint(); updateStep2(); }); $('irpfRate').addEventListener('change', updateIva); $('irpfOther').addEventListener('input', updateIva); $('concept').addEventListener('change', onConceptChange); $('person').addEventListener('change', updateIva);
-  $('amount').addEventListener('blur', function () { var a = parseAmount(this.value); if (!isNaN(a) && a > 0) this.value = a.toFixed(2).replace('.', ','); updateIva(); });
+  $('amount').addEventListener('blur', function () { var a = parseAmount(this.value); if (!isNaN(a) && a > 0) this.value = a.toFixed(2).replace('.', ','); updateIva(); updateSteps(); });
   $('btnCamera').addEventListener('click', function () { $('fileCamera').click(); });
   $('btnGallery').addEventListener('click', function () { $('fileGallery').click(); });
   $('fileCamera').addEventListener('change', function () { addFiles(this.files); this.value = ''; });
@@ -874,19 +1265,33 @@
   $('expenseForm').addEventListener('submit', submit);
   $('againBtn').addEventListener('click', resetForAnother);
   $('queueRetry').addEventListener('click', function () { if (!navigator.onLine) toast('Aún no hay cobertura'); state.offline = false; retryFailed(''); });
-  $('queueForce').addEventListener('click', function () {
-    qAll().then(function (items) { return Promise.all(items.filter(function (i) { return i.dupe; }).map(function (i) { delete i.failedMsg; i.forceSend = true; return qPut(i); })); }).then(function () { if (navigator.onLine) flushQueue(); else renderQueue(); });
-  });
-  $('queueDiscard').addEventListener('click', function () { if (!window.confirm('¿Descartar los gastos con error? Se perderán.')) return; qAll().then(function (items) { return Promise.all(items.filter(function (i) { return i.failedMsg; }).map(function (i) { return qDel(i.clientId); })); }).then(renderQueue); });
   window.addEventListener('online', function () { state.offline = false; flushQueue(); });
   document.addEventListener('visibilitychange', function () { if (!document.hidden) flushQueue(); });
-  setInterval(function () { flushQueue(); }, 60000);
+  setInterval(function () { flushQueue(); if (state.password) renderQueue(); }, 60000); // el panel de la cola actualiza el «próximo intento en…»
+
+  /* ---------- versión nueva de la app (service worker) ---------- */
+  function formDirty() { // formulario a medias: hay algo escrito o adjuntado
+    return !!(state.files.length || $('amount').value.trim() || $('date').value || $('concept').value || $('ivaRate').value || $('docType').value || $('supplier').value.trim() || $('docNumber').value.trim() || $('notes').value.trim());
+  }
+  function swUpdateReady() { // si no hay nada a medias se recarga sola; si hay un envío en curso o un formulario empezado, el aviso se queda hasta que la persona pulse
+    if (state.updateShown) return; state.updateShown = true;
+    var idle = !state.uploading && !formDirty() && $('cropView').hidden && $('busy').hidden;
+    if (idle && !MOCK) { location.reload(); return; }
+    $('updateBar').hidden = false;
+  }
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    var swHad = !!navigator.serviceWorker.controller; // sin controlador previo es la primera instalación, no una actualización
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+      if (reg.waiting && swHad) swUpdateReady();
+      reg.addEventListener('updatefound', function () { var nw = reg.installing; if (!nw) return; nw.addEventListener('statechange', function () { if (nw.state === 'installed' && swHad) swUpdateReady(); }); });
+    }).catch(function () {});
+    navigator.serviceWorker.addEventListener('controllerchange', function () { if (swHad) swUpdateReady(); });
+  }
 
   /* ---------- arranque ---------- */
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(function () {});
   var pw = savedPassword();
   show('loginView');
-  if (MOCK) { mockAiPresets(); }
+  if (MOCK) { mockAiPresets(); if (/[?&]offline=1/.test(location.search)) window.__mockOffline = true; } // &offline=1: el servidor simulado falla por red (para probar la cola)
   if (MOCK) { $('loginError').textContent = 'MODO DEMO: clave "demo". No se guarda nada real.'; $('loginError').hidden = false; }
   if (pw) {
     var cfg = null; try { cfg = JSON.parse(lsGet('gx.cfg') || 'null'); } catch (e) {}

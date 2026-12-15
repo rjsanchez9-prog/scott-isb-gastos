@@ -17,7 +17,7 @@
 <body>
   <header class="top">
     <img class="logo" src="assets/logo-blanco.png" alt="SCOTT ISB Off Road">
-    <div class="top-title">Gastos 2027<span id="logout" hidden>Salir</span></div>
+    <div class="top-title"><span class="ttl">Gastos 2027</span><button id="queueChip" class="qchip" type="button" hidden aria-expanded="false" aria-controls="queueBanner"></button><button id="logout" type="button" hidden>Salir</button></div>
   </header>
   <nav id="tabs" class="tabs" hidden>
     <button id="tabUpload" class="tab active" type="button">Subir gasto</button>
@@ -25,11 +25,11 @@
   </nav>
 
   <main>
-    <div id="queueBanner" class="qbanner" hidden>
-      <span id="queueText"></span>
-      <button id="queueRetry" type="button">Reintentar</button>
-      <button id="queueForce" type="button" hidden>Enviar igualmente</button>
-      <button id="queueDiscard" type="button" hidden>Descartar errores</button>
+    <!-- Cola de gastos pendientes de enviar: se despliega desde el chip de la cabecera -->
+    <div id="queueBanner" class="qpanel" hidden>
+      <p id="queueText" class="qsum"></p>
+      <ul id="queueList" class="qlist"></ul>
+      <div class="qact"><button id="queueRetry" type="button">Reintentar todos</button></div>
     </div>
 
     <!-- ACCESO -->
@@ -50,125 +50,149 @@
       <form id="expenseForm" novalidate autocomplete="off">
 
         <!-- PASO 1: foto o archivo del papel (lo primero; si hay lectura automática rellena el resto) -->
-        <div class="card" id="stepPhoto">
-          <div class="step"><span class="num" data-n="1">1</span><label>Foto o archivo del papel</label></div>
-          <p class="muted small" style="margin:0 0 10px">Haz una foto del papel entero y nítida; después podrás encuadrarlo (la foto original también se guarda). Si hay lectura automática, te rellenará el resto.</p>
-          <div class="row">
-            <button type="button" id="btnCamera" class="btn ghost">📷 Hacer foto</button>
-            <button type="button" id="btnGallery" class="btn ghost">🖼️ Galería / archivo</button>
+        <div class="card stepc" id="stepPhoto" data-step="1">
+          <div class="step" role="button" tabindex="0" aria-expanded="true" aria-controls="sb1"><span class="num" data-n="1">1</span><span class="stitle">Foto o archivo del papel</span><span class="sval"></span><span class="chev"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span></div>
+          <div class="sbody" id="sb1">
+            <p class="muted small" style="margin:0 0 10px">Haz una foto del papel entero y nítida; después podrás encuadrarlo (la foto original también se guarda). Si hay lectura automática, te rellenará el resto.</p>
+            <div class="row">
+              <button type="button" id="btnCamera" class="btn ghost"><svg class="ic" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>Hacer foto</button>
+              <button type="button" id="btnGallery" class="btn ghost"><svg class="ic" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-9 9"/></svg>Galería<span class="xs-hide"> / archivo</span></button>
+            </div>
+            <input id="fileCamera" type="file" accept="image/*" capture="environment" hidden>
+            <input id="fileGallery" type="file" accept="image/*,application/pdf" multiple hidden>
+            <ul id="thumbs" class="thumbs"></ul>
+            <p id="fileWarn" class="warn" hidden></p>
           </div>
-          <input id="fileCamera" type="file" accept="image/*" capture="environment" hidden>
-          <input id="fileGallery" type="file" accept="image/*,application/pdf" multiple hidden>
-          <ul id="thumbs" class="thumbs"></ul>
-          <p id="fileWarn" class="warn" hidden></p>
         </div>
 
-        <!-- Lectura automática: estado y resumen de lo leído -->
+        <!-- Lectura automática: estado y avisos de lo leído -->
         <div id="aiCard" class="aicard" hidden role="status" aria-live="polite"></div>
 
-        <div class="card" id="stepWho">
-          <div class="step"><span class="num" id="num2" data-n="2">2</span><label for="person">Quién y qué evento</label></div>
-          <label class="sub" for="person">Persona</label>
-          <select id="person" required></select>
-          <p id="personNote" class="note" hidden></p>
-          <div id="pinBox" hidden style="margin-top:12px">
-            <label class="sub" for="pin">Tu PIN personal</label>
-            <input id="pin" type="password" inputmode="numeric" autocomplete="off" autocapitalize="off" maxlength="12" placeholder="PIN de 6 cifras">
-            <p id="pinStatus" class="muted small" style="margin-top:6px"></p>
-          </div>
-          <label class="sub" for="event" style="margin-top:14px">Evento</label>
-          <select id="event" required></select>
-          <p id="eventHint" class="muted small" hidden style="margin:8px 0 0">Último evento que usaste: cámbialo si no es el de este gasto.</p>
+        <!-- Resumen tras la lectura: los pasos rellenos se pliegan y se revisan aquí -->
+        <div id="reviewCard" class="card review" hidden>
+          <h2>Revisa y envía</h2>
+          <p class="muted small">Datos leídos de la foto. Toca «Cambiar» para corregir cualquiera; lo que falte sigue abierto más abajo.</p>
+          <div id="reviewRows" class="rrows"></div>
+          <button type="submit" id="reviewSend" class="btn primary">Enviar gasto</button>
         </div>
 
-        <div class="card" id="stepDate">
-          <div class="step"><span class="num" data-n="3">3</span><label for="date">Fecha e importe</label></div>
-          <p class="muted small" style="margin:0 0 8px">Pon la <b>fecha que figura en la factura o ticket</b>, no la de hoy. Si juntas varios, súbelos uno a uno, cada uno con su fecha.</p>
-          <div class="row">
-            <div class="col">
-              <span class="sub">Fecha de la factura <span class="aitags" data-f="date"></span></span>
-              <input id="date" type="date" required>
+        <div class="card stepc" id="stepWho" data-step="2">
+          <div class="step" role="button" tabindex="0" aria-expanded="true" aria-controls="sb2"><span class="num" id="num2" data-n="2">2</span><span class="stitle">Quién y qué evento</span><span class="sval"></span><span class="chev"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span></div>
+          <div class="sbody" id="sb2">
+            <label class="sub" for="person">Persona</label>
+            <select id="person" required></select>
+            <p id="personNote" class="note" hidden></p>
+            <div id="pinBox" hidden style="margin-top:12px">
+              <label class="sub" for="pin">Tu PIN personal</label>
+              <input id="pin" type="password" inputmode="numeric" autocomplete="off" autocapitalize="off" maxlength="12" placeholder="PIN de 6 cifras">
+              <p id="pinStatus" class="muted small" style="margin-top:6px"></p>
             </div>
-            <div class="col">
-              <span class="sub"><span id="amountLabel">Importe IVA incluido</span> <span class="aitags" data-f="amount"></span></span>
-              <div class="money"><input id="amount" type="text" inputmode="decimal" placeholder="0,00" required><b>€</b></div>
-            </div>
+            <label class="sub" for="event" style="margin-top:14px">Evento</label>
+            <select id="event" required></select>
+            <p id="eventHint" class="muted small" hidden style="margin:8px 0 0">Último evento que usaste: cámbialo si no es el de este gasto.</p>
           </div>
         </div>
 
-        <div class="card" id="stepConcept">
-          <div class="step"><span class="num" data-n="4">4</span><label>Concepto <span class="aitags" data-f="concept"></span></label></div>
-          <div id="conceptTiles" class="ctiles"></div>
-          <div id="conceptMore" hidden><select id="concept"></select></div>
-          <div id="forWhomBox" hidden>
-            <span class="sub">¿Es el gasto de otra persona? (opcional)</span>
-            <select id="forWhom"></select>
-            <p class="muted small">Solo si el gasto es de un corredor o staff concreto (p. ej. sus vuelos o su alojamiento). Déjalo en «Nadie en concreto» si no.</p>
+        <div class="card stepc" id="stepDate" data-step="3">
+          <div class="step" role="button" tabindex="0" aria-expanded="true" aria-controls="sb3"><span class="num" data-n="3">3</span><span class="stitle">Fecha e importe</span><span class="sval"></span><span class="chev"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span></div>
+          <div class="sbody" id="sb3">
+            <p class="muted small" style="margin:0 0 8px">Pon la <b>fecha que figura en la factura o ticket</b>, no la de hoy. Si juntas varios, súbelos uno a uno, cada uno con su fecha.</p>
+            <div class="row">
+              <div class="col">
+                <label class="sub" for="date">Fecha de la factura <span class="aitags" data-f="date"></span></label>
+                <input id="date" type="date" required>
+              </div>
+              <div class="col">
+                <label class="sub" for="amount"><span id="amountLabel">Importe IVA incluido</span> <span class="aitags" data-f="amount"></span></label>
+                <div class="money"><input id="amount" type="text" inputmode="decimal" placeholder="0,00" required><b>€</b></div>
+              </div>
+            </div>
+            <button type="button" class="sdone" data-close="3">Hecho, plegar</button>
           </div>
         </div>
 
-        <div class="card" id="stepIva">
-          <div class="step"><span class="num" data-n="5">5</span><label>IVA y titular de la factura</label></div>
-          <div class="row">
-            <div class="col">
-              <span class="sub">Tipo de IVA <span class="aitags" data-f="iva"></span></span>
-              <select id="ivaRate" required>
-                <option value="">Elige…</option>
-                <option value="21">21 %</option>
-                <option value="10">10 %</option>
-                <option value="4">4 %</option>
-                <option value="0">Exento (0 %)</option>
-                <option value="multi">Varios tipos (supermercado…)</option>
-              </select>
+        <div class="card stepc" id="stepConcept" data-step="4">
+          <div class="step" role="button" tabindex="0" aria-expanded="true" aria-controls="sb4"><span class="num" data-n="4">4</span><span class="stitle">Concepto <span class="aitags" data-f="concept"></span></span><span class="sval"></span><span class="chev"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span></div>
+          <div class="sbody" id="sb4">
+            <div id="conceptTiles" class="ctiles"></div>
+            <div id="conceptMore" hidden><select id="concept"></select></div>
+            <p id="conceptSuggest" class="muted small" hidden style="margin:8px 0 0"></p>
+            <div id="forWhomBox" hidden>
+              <label class="sub" for="forWhom">¿Es el gasto de otra persona? (opcional)</label>
+              <select id="forWhom"></select>
+              <p class="muted small">Solo si el gasto es de un corredor o staff concreto (p. ej. sus vuelos o su alojamiento). Déjalo en «Nadie en concreto» si no.</p>
             </div>
-            <div class="col" id="inClubBox">
-              <span class="sub">¿A nombre del club? <span class="aitags" data-f="inClub"></span></span>
+            <button type="button" class="sdone" data-close="4">Hecho, plegar</button>
+          </div>
+        </div>
+
+        <div class="card stepc" id="stepIva" data-step="5">
+          <div class="step" role="button" tabindex="0" aria-expanded="true" aria-controls="sb5"><span class="num" data-n="5">5</span><span class="stitle">IVA y titular de la factura</span><span class="sval"></span><span class="chev"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span></div>
+          <div class="sbody" id="sb5">
+            <span class="sub" id="ivaLabel">Tipo de IVA <span class="aitags" data-f="iva"></span></span>
+            <div id="ivaChips" class="rchips" role="radiogroup" aria-labelledby="ivaLabel"></div>
+            <select id="ivaRate" required hidden aria-hidden="true" tabindex="-1">
+              <option value="">Elige…</option>
+              <option value="21">21 %</option>
+              <option value="10">10 %</option>
+              <option value="4">4 %</option>
+              <option value="0">Exento (0 %)</option>
+              <option value="multi">Varios tipos (supermercado…)</option>
+            </select>
+            <p id="ivaSuggest" class="muted small" hidden></p>
+            <p id="ivaCalc" class="muted small" hidden></p>
+            <div id="ivaMulti" hidden>
+              <p class="muted small" style="margin-top:10px">Copia del ticket o factura el <b>desglose de IVA</b>: la base y la cuota de cada tipo. Deja en blanco los tipos que no aparezcan.</p>
+              <div class="mrow mhead"><span></span><span>Base imponible</span><span>Cuota IVA</span></div>
+              <div class="mrow"><b>21 %</b><input id="mb21" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" aria-label="Base al 21 %"><input id="mc21" type="text" inputmode="decimal" autocomplete="off" placeholder="auto" aria-label="Cuota al 21 %"></div>
+              <div class="mrow"><b>10 %</b><input id="mb10" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" aria-label="Base al 10 %"><input id="mc10" type="text" inputmode="decimal" autocomplete="off" placeholder="auto" aria-label="Cuota al 10 %"></div>
+              <div class="mrow"><b>4 %</b><input id="mb4" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" aria-label="Base al 4 %"><input id="mc4" type="text" inputmode="decimal" autocomplete="off" placeholder="auto" aria-label="Cuota al 4 %"></div>
+              <div class="mrow"><b>Exento</b><input id="mb0" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" aria-label="Base exenta"><span class="muted small" style="align-self:center">0,00</span></div>
+              <p id="multiSum" class="small" style="margin-top:8px"></p>
+            </div>
+            <div id="inClubBox" style="margin-top:14px">
+              <label class="sub" for="inClub">¿A nombre del club? <span class="aitags" data-f="inClub"></span></label>
               <select id="inClub" required>
                 <option value="">Elige…</option>
                 <option>Sí</option>
                 <option>No</option>
               </select>
             </div>
+            <p id="inClubTicket" class="muted small" hidden>Un ticket no va a nombre del club.</p>
+            <div id="irpfBox" hidden>
+              <label class="sub" for="irpfRate">Retención de IRPF de la factura</label>
+              <select id="irpfRate">
+                <option value="">Elige…</option>
+                <option value="0">Sin retención (0 %)</option>
+                <option value="7">7 % (inicio de actividad)</option>
+                <option value="15">15 % (general)</option>
+                <option value="other">Otro porcentaje…</option>
+              </select>
+              <input id="irpfOther" type="text" inputmode="decimal" autocomplete="off" placeholder="% que figura en la factura (ej. 1,5)" aria-label="Otro porcentaje de IRPF" hidden style="margin-top:8px">
+              <p id="irpfHelp" class="muted small" style="margin-top:6px">Pon el porcentaje que indique la factura del profesional.</p>
+              <p id="irpfCalc" class="muted small" hidden></p>
+              <p id="irpfWarn" class="warn" hidden>Con retención de IRPF hace falta una factura completa: un ticket no sirve.</p>
+              <p id="irpfNote" class="muted small" hidden>Tus honorarios se imputan a tu partida anual, no a un evento.</p>
+            </div>
+            <p id="inClubHelp" class="muted small">Míralo en la factura: debe figurar <b>C.D. Probikes Morón</b> como cliente. Si es un ticket sin nombre, elige <b>No</b>.</p>
+            <button type="button" class="sdone" data-close="5">Hecho, plegar</button>
           </div>
-          <p id="ivaSuggest" class="muted small" hidden></p>
-          <p id="inClubTicket" class="muted small" hidden>Un ticket no va a nombre del club.</p>
-          <p id="ivaCalc" class="muted small" hidden></p>
-          <div id="ivaMulti" hidden>
-            <p class="muted small" style="margin-top:10px">Copia del ticket o factura el <b>desglose de IVA</b>: la base y la cuota de cada tipo. Deja en blanco los tipos que no aparezcan.</p>
-            <div class="mrow mhead"><span></span><span>Base imponible</span><span>Cuota IVA</span></div>
-            <div class="mrow"><b>21 %</b><input id="mb21" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"><input id="mc21" type="text" inputmode="decimal" autocomplete="off" placeholder="auto"></div>
-            <div class="mrow"><b>10 %</b><input id="mb10" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"><input id="mc10" type="text" inputmode="decimal" autocomplete="off" placeholder="auto"></div>
-            <div class="mrow"><b>4 %</b><input id="mb4" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"><input id="mc4" type="text" inputmode="decimal" autocomplete="off" placeholder="auto"></div>
-            <div class="mrow"><b>Exento</b><input id="mb0" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"><span class="muted small" style="align-self:center">0,00</span></div>
-            <p id="multiSum" class="small" style="margin-top:8px"></p>
-          </div>
-          <div id="irpfBox" hidden>
-            <span class="sub">Retención de IRPF de la factura</span>
-            <select id="irpfRate">
-              <option value="">Elige…</option>
-              <option value="0">Sin retención (0 %)</option>
-              <option value="7">7 % (inicio de actividad)</option>
-              <option value="15">15 % (general)</option>
-              <option value="other">Otro porcentaje…</option>
-            </select>
-            <input id="irpfOther" type="text" inputmode="decimal" autocomplete="off" placeholder="% que figura en la factura (ej. 1,5)" hidden style="margin-top:8px">
-            <p id="irpfHelp" class="muted small" style="margin-top:6px">Pon el porcentaje que indique la factura del profesional.</p>
-            <p id="irpfCalc" class="muted small" hidden></p>
-            <p id="irpfWarn" class="warn" hidden>Con retención de IRPF hace falta una factura completa: un ticket no sirve.</p>
-            <p id="irpfNote" class="muted small" hidden>Tus honorarios se imputan a tu partida anual, no a un evento.</p>
-          </div>
-          <p id="inClubHelp" class="muted small">Míralo en la factura: debe figurar <b>C.D. Probikes Morón</b> como cliente. Si es un ticket sin nombre, elige <b>No</b>.</p>
         </div>
 
-        <div class="card" id="stepDoc">
-          <div class="step"><span class="num" data-n="6">6</span><label for="docType">Factura o ticket</label></div>
-          <label class="sub" for="docType">¿Qué has recibido? <span class="aitags" data-f="docType"></span></label>
-          <select id="docType" required>
-            <option value="">Elige…</option>
-            <option>Factura completa</option>
-            <option>Ticket / factura simplificada</option>
-          </select>
-          <p class="muted small">Una <b>factura completa</b> lleva los datos fiscales de quien la emite (razón social y NIF). Un <b>ticket</b> solo trae establecimiento e importe.</p>
+        <div class="card stepc" id="stepDoc" data-step="6">
+          <div class="step" role="button" tabindex="0" aria-expanded="true" aria-controls="sb6"><span class="num" data-n="6">6</span><span class="stitle">Factura o ticket</span><span class="sval"></span><span class="chev"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span></div>
+          <div class="sbody" id="sb6">
+            <span class="sub" id="docLabel">¿Qué has recibido? <span class="aitags" data-f="docType"></span></span>
+            <div id="docTiles" class="dtiles" role="radiogroup" aria-labelledby="docLabel"></div>
+            <div id="docMore" class="rchips" role="radiogroup" aria-label="Otros tipos de documento" hidden></div>
+            <select id="docType" required hidden aria-hidden="true" tabindex="-1">
+              <option value="">Elige…</option>
+              <option>Factura completa</option>
+              <option>Ticket / factura simplificada</option>
+            </select>
+            <p class="muted small">Una <b>factura completa</b> lleva los datos fiscales de quien la emite (razón social y NIF). Un <b>ticket</b> solo trae establecimiento e importe.</p>
+            <button type="button" class="sdone" data-close="6">Hecho, plegar</button>
+          </div>
         </div>
 
         <details class="card more" id="more">
@@ -195,7 +219,7 @@
     <!-- ÉXITO -->
     <section id="doneView" class="view" hidden>
       <div class="card center">
-        <div id="doneIcon" class="ok">✔</div>
+        <div id="doneIcon" class="ok" aria-hidden="true"></div>
         <h1 id="doneTitle">Gasto guardado</h1>
         <p id="doneSummary" class="muted"></p>
         <p id="doneNote" class="note" hidden></p>
@@ -206,8 +230,15 @@
 
     <!-- MIS GASTOS -->
     <section id="mineView" class="view" hidden>
-      <p class="muted" style="margin:4px 4px 12px">Tus gastos, según el nombre y el PIN que has puesto en «Subir gasto».</p>
-      <select id="minePerson" hidden></select>
+      <div class="card">
+        <label class="sub first" for="minePerson">Persona</label>
+        <select id="minePerson"></select>
+        <div id="minePinBox" style="margin-top:12px">
+          <label class="sub" for="minePin">Tu PIN personal</label>
+          <input id="minePin" type="password" inputmode="numeric" autocomplete="off" autocapitalize="off" maxlength="12" placeholder="PIN de 6 cifras">
+        </div>
+        <button id="mineBtn" class="btn primary" type="button">Ver mis gastos</button>
+      </div>
       <div id="mineBody"></div>
     </section>
   </main>
@@ -218,8 +249,8 @@
     <div id="cropStage" class="crop-stage"><canvas id="cropCanvas"></canvas></div>
     <div class="crop-bar">
       <div class="row">
-        <button type="button" id="cropRotate" class="btn ghost">↻ Girar</button>
-        <button type="button" id="cropAuto" class="btn ghost">✨ Autodetectar</button>
+        <button type="button" id="cropRotate" class="btn ghost"><svg class="ic" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>Girar</button>
+        <button type="button" id="cropAuto" class="btn ghost"><svg class="ic" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M4 12h16"/></svg>Autodetectar</button>
       </div>
       <button type="button" id="cropUse" class="btn primary big">Usar recorte</button>
       <div class="row">
@@ -229,7 +260,12 @@
     </div>
   </div>
 
-  <div id="busy" class="busy" hidden><div class="spin"></div><p id="busyText">Enviando…</p></div>
+  <div id="busy" class="busy" hidden>
+    <div class="spin" id="busySpin"></div>
+    <p id="busyText">Enviando…</p>
+    <div id="busyProg" class="prog" hidden><div class="pbar"><i id="progFill"></i></div><p id="progText"></p></div>
+  </div>
+  <div id="updateBar" class="upbar" hidden role="status"><span>Hay una versión nueva de la app</span><button id="updateBtn" type="button">Recargar</button></div>
   <div id="toast" class="toast" hidden></div>
 
   <script src="config.js"></script>

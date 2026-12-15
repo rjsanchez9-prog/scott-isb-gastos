@@ -4,9 +4,20 @@
   'use strict';
   var CFG = window.CONFIG || {}, MOCK = /[?&]mock=1/.test(location.search);
   var $ = function (id) { return document.getElementById(id); };
-  var state = { key: '', rep: null, tab: 'rev', idle: null, hist: null, hshown: 40, fopen: {}, rf: null, hf: null };
+  var state = { key: '', rep: null, tab: 'rev', idle: null, idleWarn: null, hist: null, hshown: 50, fopen: {}, rf: null, hf: null, fixFrom: null, ctlMsg: '',
+    /* escritorio: sel = ids marcados en la tabla, hsort = orden del histórico, frow = fila enfocada, wide = pantalla ≥ 1100 px, refreshing = refresco en segundo plano, defer = pestañas con re-render pospuesto (el usuario está escribiendo), viewer = justificante abierto */
+    sel: {}, hsort: { k: 'date', d: -1 }, frow: '', wide: false, refreshing: false, again: false, defer: {}, chartsAll: false, viewer: null };
   state.rf = newF(); state.hf = newF();
+  var MQ = window.matchMedia ? window.matchMedia('(min-width:1100px)') : null;
+  state.wide = !!(MQ && MQ.matches);
+  var PAGE = 50;
+  /** Servidor con las funciones de la versión 38 (presupuesto, miniaturas, reconstrucción, segundo correo). */
+  function v38() { return !!(state.rep && Number(state.rep.version) >= 38); }
+  var NO38 = '<p class="muted small" style="margin:0">Disponible al desplegar la versión 38 del servidor</p>';
+  var ICO_DOC = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M6 2h8l5 5v15H6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 2v5h5M9 13h6M9 17h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
   var QUARTERS = ['2026-T4', '2027-T1', '2027-T2', '2027-T3', '2027-T4', '2028-T1'];
+  var IDLE_MS = 20 * 60 * 1000, IDLE_WARN_MS = IDLE_MS - 60 * 1000;
+  var KEY_GONE = 'La clave de administración ya no es válida: vuelve a entrar';
 
   /** Escapa texto para meterlo en HTML o dentro de atributos (value="...", data-*="..."). */
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -22,11 +33,33 @@
     return neg ? -Number(v) : Number(v);
   }
   function fmtS(n) { n = Number(n) || 0; return (n > 0 ? '+' : '') + fmt(n); }
-  /** «2027-01-20 10:15» -> «20/01». */
-  function ddmm(s) { s = String(s || ''); return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(8, 10) + '/' + s.slice(5, 7) : ''; }
+  /** «2027-01-20» o «2027-01-20 10:15» -> «20/01/2027» (con withTime, «20/01/2027 10:15»). Si no es ISO, devuelve el texto tal cual. */
+  function dmy(s, withTime) {
+    s = String(s || ''); var m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}:\d{2}))?/.exec(s);
+    if (!m) return s;
+    return m[3] + '/' + m[2] + '/' + m[1] + (withTime && m[4] ? ' ' + m[4] : '');
+  }
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
   function fmt(n) { return Number(n || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
-  function toast(m) { var t = $('toast'); t.textContent = m; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function () { t.hidden = true; }, 5000); }
+  /** Etiquetas de los gráficos: sin decimales por encima de 1000 €. */
+  function fmtK(n) { n = Number(n) || 0; return Math.abs(n) > 1000 ? Math.round(n).toLocaleString('es-ES') : fmt(n); }
+  function r2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function trunc(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+  /** Clave de comparación de partidas: mayúsculas, sin acentos ni espacios dobles. */
+  function normKey(s) { s = String(s == null ? '' : s); try { s = s.normalize('NFD').replace(/[̀-ͯ]/g, ''); } catch (e) {} return s.toUpperCase().replace(/\s+/g, ' ').trim(); }
+  /** Id de Drive de una URL de justificante (para la caché de miniaturas). */
+  function driveId(u) { var m = /\/d\/([A-Za-z0-9_-]{6,})/.exec(u) || /[?&]id=([A-Za-z0-9_-]{6,})/.exec(u); return m ? m[1] : String(u).replace(/[^A-Za-z0-9_-]/g, '').slice(-48); }
+  /** Aviso breve. opt: {ms, action (texto del botón), onAction}. */
+  function toast(m, opt) {
+    var t = $('toast'); opt = opt || {};
+    t.textContent = ''; var sp = document.createElement('span'); sp.textContent = m; t.appendChild(sp);
+    if (opt.action && opt.onAction) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'abtn link tbtn'; b.textContent = opt.action;
+      b.addEventListener('click', function () { clearTimeout(toast._t); t.hidden = true; opt.onAction(); });
+      t.appendChild(b);
+    }
+    t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function () { t.hidden = true; }, opt.ms || 5000);
+  }
   function busy(on, txt) { $('busy').hidden = !on; if (txt) $('busyText').textContent = txt; }
   function today() { return new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
   function files(s) { return String(s || '').split('\n').filter(function (u) { return /^https:\/\/drive\.google\.com\//.test(u); }); }
@@ -36,50 +69,133 @@
     if (MOCK) return mockApi(body);
     body.adminKey = state.key;
     if (CFG.env) body.env = CFG.env;
+    /* Fallo de red -> «Sin conexión» (offline:true). Respuesta que no es JSON o con código de error -> «El servidor ha respondido con un error (código N)». */
+    var srvFail = function (status) { return { ok: false, error: 'El servidor ha respondido con un error (código ' + (status || '?') + ')' }; };
+    var netFail = function () { return { ok: false, error: 'Sin conexión con el servidor. Inténtalo de nuevo.', offline: true }; };
     return fetch(CFG.backendUrl, { method: 'POST', body: JSON.stringify(body), redirect: 'follow' })
-      .then(function (r) { return r.json(); })
-      .catch(function () { return { ok: false, error: 'Sin conexión con el servidor. Inténtalo de nuevo.' }; });
+      .then(function (r) {
+        return r.text().then(function (t) {
+          var j = null; try { j = JSON.parse(t); } catch (e) { j = null; }
+          if (j && typeof j === 'object' && (r.ok || j.error)) return j;
+          return srvFail(r.status);
+        }, function () { return srvFail(r.status); });
+      }, netFail)
+      .catch(netFail);
   }
 
   /* ---------- sesión ---------- */
-  function touch() { clearTimeout(state.idle); state.idle = setTimeout(function () { logout('Sesión cerrada por inactividad.'); }, 20 * 60 * 1000); }
-  function logout(msg) {
-    state.key = ''; state.rep = null; state.hist = null; state.rf = newF(); state.hf = newF(); closeFix(); try { sessionStorage.removeItem('ga.k'); localStorage.removeItem('ga.k'); } catch (e) {}
+  function touch() {
+    if (!state.key) return;
+    clearTimeout(state.idle); clearTimeout(state.idleWarn);
+    state.idleWarn = setTimeout(function () { toast('La sesión se cerrará en 1 minuto por inactividad'); }, IDLE_WARN_MS);
+    state.idle = setTimeout(function () { logout('Sesión cerrada por inactividad.', true); }, IDLE_MS);
+  }
+  /* Cualquier actividad real (toque, tecla, scroll) reinicia el temporizador, como mucho una vez por segundo. */
+  var lastActive = 0;
+  function userActive() { var n = Date.now(); if (!state.key || n - lastActive < 1000) return; lastActive = n; touch(); }
+  ['pointerdown', 'keydown', 'scroll'].forEach(function (ev) { document.addEventListener(ev, userActive, true); });
+  /** keepRemembered = cierre por inactividad: se conserva la clave «recordada en este dispositivo» (localStorage); solo se olvida la de la sesión. */
+  function logout(msg, keepRemembered) {
+    clearTimeout(state.idle); clearTimeout(state.idleWarn);
+    state.key = ''; state.rep = null; state.hist = null; state.rf = newF(); state.hf = newF(); state.sel = {}; state.frow = ''; state.defer = {}; closeFix(); closeViewer();
+    try { sessionStorage.removeItem('ga.k'); if (!keepRemembered) localStorage.removeItem('ga.k'); } catch (e) {}
     var aik = $('aiKey'); if (aik) aik.value = '';
-    $('appView').hidden = true; $('tabs').hidden = true; $('logout').hidden = true; $('loginView').hidden = false; $('key').value = '';
+    $('appView').hidden = true; $('tabs').hidden = true; $('logout').hidden = true; $('loginView').hidden = false; $('key').value = ''; paintDataState();
     if (msg) { $('loginError').textContent = msg; $('loginError').hidden = false; }
+  }
+  /** El servidor dice «Clave incorrecta» con una clave que antes valía: se olvida y se vuelve al acceso con el motivo. */
+  function keyGone() {
+    if (!state.key) return;
+    logout(KEY_GONE);
   }
   function login(k, remember, silent) {
     state.key = k; busy(true, 'Comprobando…');
     return api({ action: 'adminReport' }).then(function (res) {
       busy(false);
-      if (!res || !res.ok) { state.key = ''; if (!silent) { $('loginError').textContent = (res && res.error) || 'Clave incorrecta'; $('loginError').hidden = false; } return false; }
+      if (!res || !res.ok) {
+        state.key = '';
+        var err = (res && res.error) || 'Clave incorrecta', m;
+        if (!silent) m = err;
+        else if (res && res.offline) m = 'Sin conexión: la clave guardada se mantiene.';
+        else if (err === 'Clave incorrecta') { try { sessionStorage.removeItem('ga.k'); localStorage.removeItem('ga.k'); } catch (e) {} m = 'La clave guardada ya no es válida: vuelve a entrar.'; }
+        else m = 'No se pudo entrar con la clave guardada: ' + err;
+        $('loginError').textContent = m; $('loginError').hidden = false; return false;
+      }
       try { (remember ? localStorage : sessionStorage).setItem('ga.k', k); } catch (e) {}
       state.rep = res; $('loginView').hidden = true; $('appView').hidden = false; $('tabs').hidden = false; $('logout').hidden = false; $('loginError').hidden = true;
-      touch(); renderAll(); return true;
+      touch(); renderAll(); paintDataState(); return true;
     });
   }
-  function reload(msg) {
-    busy(true, 'Actualizando…');
-    return api({ action: 'adminReport' }).then(function (res) { busy(false); if (res && res.ok) { state.rep = res; renderAll(); if (msg) toast(msg); } else toast((res && res.error) || 'No se pudo actualizar'); });
+  /** Vuelve a pedir el informe (con pantalla bloqueada; para liquidar, corregir, anular…). Siempre con fresh:true para no leer la caché de 45 s tras un cambio. El histórico se descarta: se recarga al entrar en su pestaña. opt = opciones del toast (p. ej. botón Deshacer). */
+  function reload(msg, opt) {
+    busy(true, 'Actualizando…'); state.hist = null;
+    return api({ action: 'adminReport', fresh: true }).then(function (res) { busy(false); if (res && res.ok) { state.rep = res; renderAll(); paintDataState(); if (msg) toast(msg, opt); } else toast(srvErr(res, 'No se pudo actualizar')); });
+  }
+  /** Refresco en segundo plano (sin pantalla bloqueada): tras aprobar, incidencia o quitar aprobación. Si llega otro mientras tanto, se repite al acabar. */
+  function refreshBg() {
+    if (!state.key) return;
+    if (state.refreshing) { state.again = true; return; }
+    state.refreshing = true; paintDataState();
+    api({ action: 'adminReport', fresh: true }).then(function (res) {
+      state.refreshing = false;
+      if (!state.key) return;
+      if (res && res.ok) { state.rep = res; if (state.tab !== 'his') state.hist = null; renderSmart(); }
+      else if (res && res.error === 'Clave incorrecta') srvErr(res);
+      paintDataState();
+      if (state.again) { state.again = false; refreshBg(); }
+    });
+  }
+  /** ¿Hay un campo de texto con el foco dentro de la pestaña? (entonces no se vuelve a dibujar: se perdería lo escrito). */
+  function editingIn(tabId) { var a = document.activeElement, box = $(tabId); return !!(a && box && box.contains(a) && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && ['checkbox', 'radio', 'button', 'file'].indexOf(a.type) < 0))); }
+  var RENDER = { rev: function () { renderRev(); }, liq: function () { if (!state.wide) renderLiq(); }, imp: renderImp, mas: renderMas };
+  /** Vuelve a dibujar todo salvo las pestañas donde el usuario está escribiendo: esas se posponen hasta que el campo pierda el foco o se cambie de pestaña. */
+  function renderSmart() {
+    Object.keys(RENDER).forEach(function (t) { if (editingIn('tab-' + t)) state.defer[t] = true; else { state.defer[t] = false; RENDER[t](); } });
+    if (state.tab === 'his' && state.hist) drawHis();
+  }
+  /** force = al cambiar de pestaña: se dibuja lo pospuesto aunque el campo aún tenga el foco (la pestaña deja de verse). */
+  function flushDeferred(force) { if (!state.rep) return; Object.keys(state.defer).forEach(function (t) { if (state.defer[t] && (force || !editingIn('tab-' + t))) { state.defer[t] = false; RENDER[t](); } }); }
+  document.addEventListener('focusout', function () { if (state.rep) setTimeout(flushDeferred, 0); });
+  /** Indicador de la cabecera: «Datos de hh:mm» (solo la hora si son de hoy), «(caché)» y el punto de «Actualizando…». */
+  function paintDataState() {
+    var el = $('dataState'); if (!el) return;
+    if (!state.key || !state.rep) { el.hidden = true; return; }
+    el.hidden = false;
+    /* En móvil (< 600 px) el texto se oculta por CSS y queda solo el punto mientras se actualiza. */
+    if (state.refreshing) { el.innerHTML = '<span class="pdot" aria-hidden="true"></span><span class="dtxt">Actualizando…</span>'; return; }
+    var g = String(state.rep.generated || ''), m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/.exec(g), txt = m ? (m[1] === today() ? m[2] : dmy(g, true)) : dmy(g);
+    el.innerHTML = '<span class="dtxt">' + esc((txt ? 'Datos de ' + txt : 'Datos cargados') + (state.rep.cached ? ' (caché)' : '')) + '</span>';
   }
   function selectTab(t) {
+    /* En pantalla ancha la liquidación vive en la columna derecha de Revisar. */
+    if (t === 'liq' && state.wide) { selectTab('rev'); var rr = $('revRight'); if (rr) rr.scrollIntoView({ block: 'start' }); return; }
+    flushDeferred(true);
     state.tab = t; ['rev', 'liq', 'his', 'imp', 'mas'].forEach(function (x) { $('tab-' + x).hidden = x !== t; });
     Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) { b.classList.toggle('active', b.dataset.tab === t); });
     window.scrollTo(0, 0); touch();
     if (t === 'his') loadHist();
   }
+  /* Cambio de ancho (375 → 1440 px o al revés): se vuelve a dibujar con la otra disposición. */
+  function onWide(m) {
+    var w = !!m.matches; if (w === state.wide) return;
+    state.wide = w; closeViewer(); state.frow = ''; state.sel = {};
+    if (state.rep && state.key) { renderAll(); if (state.tab === 'liq' && w) selectTab('rev'); }
+  }
+  if (MQ) { if (MQ.addEventListener) MQ.addEventListener('change', onWide); else if (MQ.addListener) MQ.addListener(onWide); }
 
   /* ---------- filtros (los comparten Revisar e Histórico) ---------- */
   var FKEYS = ['person', 'event', 'status', 'q', 'from', 'to', 'min', 'max'];
   function newF() { return { person: '', event: '', status: '', q: '', from: '', to: '', min: '', max: '' }; }
   function fnum(s) { if (String(s == null ? '' : s).trim() === '') return null; var n = num(s); return isNaN(n) ? null : n; }
+  function filtActive(f) { return FKEYS.some(function (k) { return !!f[k]; }); }
   function fOpts(o, cur, all) { return '<option value="">' + all + '</option>' + Object.keys(o).sort().map(function (k) { return '<option value="' + esc(k) + '"' + (k === cur ? ' selected' : '') + '>' + esc(k) + ' (' + o[k] + ')</option>'; }).join(''); }
   function filtMatch(f, x) {
-    var mn = fnum(f.min), mx = fnum(f.max), a = Number(x.amount) || 0, q = String(f.q || '').toLowerCase();
+    var mn = fnum(f.min), mx = fnum(f.max), a = Number(x.amount) || 0, q = String(f.q || '').toLowerCase().trim();
+    /* La búsqueda mira proveedor, concepto, nº de documento, persona, notas (del gasto, de la revisión y de la anulación) y el importe (escrito como «12,50» o como «12.5»). */
+    var hay = q ? [x.supplier, x.concept, x.docNumber, x.person, x.notes, x.reviewNote, x.voidNote, fmt(a), String(x.amount == null ? '' : x.amount)].map(function (s) { return String(s || ''); }).join(' ').toLowerCase() : '';
     return (!f.person || x.person === f.person) && (!f.event || x.event === f.event) && (!f.from || String(x.date) >= f.from) && (!f.to || String(x.date) <= f.to)
       && (mn === null || a >= mn) && (mx === null || a <= mx)
-      && (!q || (String(x.supplier || '') + ' ' + String(x.concept || '') + ' ' + String(x.docNumber || '')).toLowerCase().indexOf(q) >= 0);
+      && (!q || hay.indexOf(q) >= 0);
   }
   function filtSummary(p, f) {
     var act = FKEYS.filter(function (k) { return f[k]; }).length, s = $(p + 'Box') && $(p + 'Box').querySelector('summary');
@@ -95,7 +211,8 @@
     var sts = [['', 'Vigentes'], ['Pendiente', 'Por liquidar'], ['Liquidado', 'Liquidado'], ['No aplica', 'Sin liquidar'], ['Anulado', 'Anulado']];
     return '<details class="rf" id="' + p + 'Box"' + (state.fopen[p] || act ? ' open' : '') + '><summary>Filtrar gastos' + (act ? ' · <b>' + act + ' activo' + (act > 1 ? 's' : '') + '</b>' : '') + '</summary><div class="rfh"><button id="' + p + 'Clear" class="abtn link" type="button">Quitar filtros</button></div>'
       + '<div class="row"><label>Persona<select id="' + p + 'Person">' + fOpts(persons, f.person, 'Todas') + '</select></label><label>Evento<select id="' + p + 'Event">' + fOpts(events, f.event, 'Todos') + '</select></label></div>'
-      + (hist ? '<div class="row"><label>Estado<select id="' + p + 'Status">' + sts.map(function (s) { return '<option value="' + s[0] + '"' + (f.status === s[0] ? ' selected' : '') + '>' + s[1] + '</option>'; }).join('') + '</select></label><label>Buscar<input id="' + p + 'Q" type="text" placeholder="proveedor o nº" value="' + esc(f.q) + '"></label></div>' : '')
+      + (hist ? '<div class="row"><label>Estado<select id="' + p + 'Status">' + sts.map(function (s) { return '<option value="' + s[0] + '"' + (f.status === s[0] ? ' selected' : '') + '>' + s[1] + '</option>'; }).join('') + '</select></label><label>Buscar<input id="' + p + 'Q" type="text" placeholder="proveedor, nº, persona, nota o importe" value="' + esc(f.q) + '"></label></div>'
+        : '<div class="row"><label>Buscar<input id="' + p + 'Q" type="text" placeholder="proveedor, nº, persona, nota o importe" value="' + esc(f.q) + '"></label></div>')
       + '<div class="row"><label>Fecha desde<input id="' + p + 'From" type="date" value="' + esc(f.from) + '"></label><label>Fecha hasta<input id="' + p + 'To" type="date" value="' + esc(f.to) + '"></label></div>'
       + '<div class="row"><label>Importe desde (€)<input id="' + p + 'Min" type="text" inputmode="decimal" placeholder="0" value="' + esc(f.min) + '"></label><label>Importe hasta (€)<input id="' + p + 'Max" type="text" inputmode="decimal" placeholder="sin límite" value="' + esc(f.max) + '"></label></div></details>';
   }
@@ -110,86 +227,367 @@
   }
 
   /* ---------- pestaña Revisar ---------- */
+  /* Disposición: en móvil una columna (teselas, avisos, «Gráficos» plegado, filtros, lista, incidencias). En escritorio tres columnas: izquierda teselas+gráficos, centro lista, derecha liquidación. */
   function renderRev() {
-    var r = state.rep, list = r.porRevisar || [], html = '';
+    var r = state.rep, list = r.porRevisar || [];
     var inc = []; (r.pending || []).forEach(function (p) { p.items.forEach(function (i) { if (i.review === 'Incidencia') inc.push(Object.assign({ person: p.person }, i)); }); });
     $('nRev').textContent = list.length ? '(' + list.length + ')' : '';
-    html += hoyHtml(list, inc.length);
-    if (list.length > 1) html += filtHtml('rf', state.rf, list, false);
-    html += '<div id="rfList"></div>';
+    var left = tilesHtml(list, inc.length) + warnHtml();
+    left += state.wide ? '<div id="chBud" class="chart-box"></div><div id="chPend" class="chart-box"></div><div id="chDl" class="chart-box"></div>'
+      : '<details class="more2 charts"' + (state.fopen.ch ? ' open' : '') + '><summary>Gráficos</summary><div id="chBud" class="chart-box"></div><div id="chPend" class="chart-box"></div></details>';
+    var center = '';
+    /* El bloque de filtros se enseña si hay más de un gasto o si queda algún filtro activo (si no, un filtro «fantasma» podría vaciar la lista sin forma de quitarlo). */
+    if (list.length > 1 || filtActive(state.rf)) center += filtHtml('rf', state.rf, list, false);
+    center += '<div id="rfList"></div>';
     if (inc.length) {
-      html += '<div class="sec"><span>Con incidencia</span></div>';
+      center += '<div class="sec"><span>Con incidencia</span></div>';
       inc.forEach(function (o) {
-        html += '<div class="acard" data-id="' + esc(o.id) + '"><div class="top1"><div><div class="ttl">' + esc(o.supplier || o.concept) + ' <span class="pill inc">Incidencia</span></div><div class="sub2">' + esc(o.person) + ' · ' + esc(o.date) + '</div><div class="sub2">' + esc(String(o.reviewNote || '')) + '</div></div><div class="amt">' + fmt(o.amount) + ' €</div></div>'
-          + '<div class="acts"><button class="abtn go" data-act="ap" type="button">Aprobar ya resuelto</button><button class="abtn link" data-act="fix" type="button">Corregir</button></div></div>';
+        var fl = files(o.files);
+        center += '<div class="acard" data-id="' + esc(o.id) + '"><div class="top1">' + thumbHtml(o, fl) + '<div class="tinfo"><div class="ttl">' + esc(o.supplier || o.concept) + ' <span class="pill inc">Incidencia</span></div><div class="sub2">' + esc(o.person) + ' · ' + esc(dmy(o.date)) + '</div><div class="sub2">' + esc(String(o.reviewNote || '')) + '</div></div><div class="amt">' + fmt(o.amount) + ' €</div></div>'
+          + '<div class="acts">' + fileLinks(fl) + '<button class="abtn go" data-act="ap" type="button">Aprobar ya resuelto</button><button class="abtn link" data-act="fix" type="button">Corregir</button></div></div>';
       });
     }
-    $('tab-rev').innerHTML = html;
+    if (state.wide) center += '<p class="muted small keys">Atajos: 1-5 pestañas · ↑↓ fila · A aprobar · I incidencia · C corregir · Espacio marcar · Enter justificante · Esc cerrar</p>';
+    $('tab-rev').innerHTML = '<div class="revgrid"><div id="revLeft">' + left + '</div><div id="revMain">' + center + '</div><aside id="revRight"' + (state.wide ? '' : ' hidden') + '></aside></div>';
+    bindTiles(); drawCharts();
+    var chd = $('tab-rev').querySelector('details.charts'); if (chd) chd.addEventListener('toggle', function () { state.fopen.ch = chd.open; });
     filtBind('rf', state.rf, drawRevList, renderRev);
     drawRevList();
-    Array.prototype.forEach.call($('tab-rev').querySelectorAll('.acard[data-id]'), function (c) { if (c.closest('#rfList')) return; bindCard(c); });
+    Array.prototype.forEach.call($('revMain').querySelectorAll('.acard[data-id]'), function (c) { if (c.closest('#rfList')) return; bindCard(c); });
+    if (state.wide) renderLiqInto($('revRight'));
+  }
+  /* ---------- teselas «Hoy» ---------- */
+  function tile(go, big, label, st) { var tag = go ? 'button' : 'div'; return '<' + tag + (go ? ' type="button" data-go="' + go + '"' : '') + ' class="tile2 t-' + st + '"><b>' + esc(big) + '</b><small>' + esc(label) + '</small></' + tag + '>'; }
+  function tilesHtml(list, nInc) {
+    var r = state.rep, tot = list.reduce(function (a, x) { return a + (Number(x.amount) || 0); }, 0), ready = 0, people = 0, nd = r.nextDeadline, c = r.control || {}, h = c.health || c, t = [];
+    (r.pending || []).forEach(function (p) { var v = readyOf(p); if (v > 0) { ready += v; people++; } });
+    var miss = Array.isArray(h.missing) ? h.missing.length : (Number(h.missing) || 0), known = !!(c.backup || c.at), good = known && miss === 0 && /^OK/.test(String(c.backup || ''));
+    t.push(tile(list.length ? 'list' : '', String(list.length), 'Por revisar' + (list.length ? ' · ' + fmt(tot) + ' €' : ''), list.length ? 'warn' : 'ok'));
+    t.push(tile('', String(nInc), 'Con incidencia', nInc ? 'bad' : 'ok'));
+    t.push(tile(ready > 0 ? 'liq' : '', fmt(ready) + ' €', 'Listo para liquidar' + (people ? ' · ' + plural(people, 'persona', 'personas') : ''), ready > 0 ? 'ok' : 'gray'));
+    if (nd && nd.title) { var d = Number(nd.days); t.push(tile('imp', nd.days != null ? daysText(d) : dmy(nd.date), 'Próximo plazo · ' + nd.title + (nd.date ? ' · ' + dmy(nd.date) : ''), nd.days == null ? 'gray' : (d <= 7 ? 'bad' : (d <= 20 ? 'warn' : 'ok')))); }
+    t.push(tile('mas', known ? (good ? 'Correcto' : 'Revisar') : 'Sin datos', 'Copia y control' + (c.at ? ' · ' + dmy(c.at) : ''), known ? (good ? 'ok' : 'bad') : 'gray'));
+    if (v38()) t.push(tile('', r.syncPending ? 'Pendiente (≤5 min)' : 'Al día', 'Volcado al presupuesto', r.syncPending ? 'warn' : 'ok'));
+    return '<div class="tiles2">' + t.join('') + '</div>';
+  }
+  function bindTiles() {
+    Array.prototype.forEach.call($('tab-rev').querySelectorAll('[data-go]'), function (b) {
+      b.addEventListener('click', function () {
+        var g = b.dataset.go, el;
+        if (g === 'list') { el = $('rfList'); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+        else if (g === 'liq') { if (state.wide) { el = $('revRight'); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); } else selectTab('liq'); }
+        else selectTab(g);
+      });
+    });
+  }
+  /** Avisos ámbar del servidor y aviso de consumo de la IA. */
+  function warnHtml() {
+    var r = state.rep, h = '';
+    (r.warnings || []).forEach(function (w) { h += '<div class="note warn">' + esc(w) + '</div>'; });
+    var ai = r.ai; /* la IA es opcional: sin clave no se dice nada */
+    if (ai && ai.hasKey && ai.enabled && Number(ai.dailyMax) > 0 && Number(ai.usedToday) >= 0.8 * Number(ai.dailyMax)) h += '<div class="note warn">Hoy llevas ' + esc(Number(ai.usedToday)) + ' de ' + esc(Number(ai.dailyMax)) + ' lecturas automáticas</div>';
+    return h ? '<div style="margin-bottom:8px">' + h + '</div>' : '';
+  }
+
+  /* ---------- gráficos (SVG a mano) ---------- */
+  /** Barras horizontales. o = {rows:[{label, bg (previsto, gris), bgTitle, segs:[{v, c, t}], right, rightCls}], max, w, rowH, labelW, rightW, labelMax, aria}. */
+  function svgBars(o) {
+    var w = o.w || 300, rowH = o.rowH || 22, lw = o.labelW == null ? 108 : o.labelW, rw = o.rightW == null ? 54 : o.rightW, rows = o.rows || [], max = Number(o.max) || 0;
+    if (!max) rows.forEach(function (r) { var s = (r.segs || []).reduce(function (a, x) { return a + (Number(x.v) || 0); }, 0); max = Math.max(max, s, Number(r.bg) || 0); });
+    if (!(max > 0)) max = 1;
+    var bx = lw + 8, bw = Math.max(20, w - bx - rw - 8), h = rows.length * rowH + 4, out = '';
+    function px(v) { return Math.round(Math.max(0, Number(v) || 0) / max * bw * 10) / 10; }
+    rows.forEach(function (r, i) {
+      var y = i * rowH + 2, ty = y + rowH / 2 + 4, x = bx;
+      out += '<text x="' + lw + '" y="' + ty + '" text-anchor="end" font-size="11" fill="var(--muted)"><title>' + esc(r.label) + '</title>' + esc(trunc(r.label, o.labelMax || 15)) + '</text>';
+      if (r.bg != null) out += '<rect x="' + bx + '" y="' + (y + 4) + '" width="' + px(r.bg) + '" height="' + (rowH - 8) + '" rx="3" fill="var(--line)"><title>' + esc(r.bgTitle || '') + '</title></rect>';
+      (r.segs || []).forEach(function (s) { var sw = px(s.v); if (sw <= 0) return; out += '<rect x="' + x + '" y="' + (y + 4) + '" width="' + sw + '" height="' + (rowH - 8) + '" rx="2" fill="' + s.c + '"><title>' + esc(s.t || '') + '</title></rect>'; x += sw; });
+      if (r.right != null) out += '<text x="' + (w - 2) + '" y="' + ty + '" text-anchor="end" font-size="11" font-weight="700" fill="' + (r.rightCls || 'var(--text)') + '" style="font-variant-numeric:tabular-nums">' + esc(r.right) + '</text>';
+    });
+    return '<svg class="chart" viewBox="0 0 ' + w + ' ' + h + '" width="100%" role="img" aria-label="' + esc(o.aria || '') + '" xmlns="http://www.w3.org/2000/svg">' + out + '</svg>';
+  }
+  function legend(items) { return '<div class="chl">' + items.map(function (i) { return '<span><i style="background:' + i[1] + '"></i>' + esc(i[0]) + '</span>'; }).join('') + '</div>'; }
+  /** a) Gasto real por partida frente a previsto (presupuesto.items; si no hay, solo byEvent). */
+  function chartBudget() {
+    var r = state.rep, P = r.presupuesto, bud = P && P.ok !== false && Array.isArray(P.items) && P.items.length ? P.items : null, real = {}, rows = [], totR = 0, totP = 0;
+    (r.byEvent || []).forEach(function (e) { var k = normKey(e.partida); real[k] = r2((real[k] || 0) + (Number(e.total) || 0)); });
+    if (bud) {
+      bud.slice().sort(function (a, b) { return (Number(b.previsto) || 0) - (Number(a.previsto) || 0); }).forEach(function (it) {
+        var k = normKey(it.partida), rv = real[k] != null ? real[k] : (Number(it.real) || 0), pv = Number(it.previsto) || 0, over = pv > 0 && rv > pv + 0.004;
+        totR = r2(totR + rv); totP = r2(totP + pv);
+        rows.push({ label: it.partida, bg: pv, bgTitle: esc(it.partida) + ': previsto ' + fmt(pv) + ' €', segs: [{ v: rv, c: over ? 'var(--danger)' : 'var(--brand)', t: it.partida + ': real ' + fmt(rv) + ' € de ' + fmt(pv) + ' € previstos' }],
+          right: pv > 0 ? Math.round(rv / pv * 100) + ' %' : fmtK(rv) + ' €', rightCls: over ? 'var(--danger)' : 'var(--text)' });
+      });
+    } else {
+      (r.byEvent || []).slice().sort(function (a, b) { return (Number(b.total) || 0) - (Number(a.total) || 0); }).forEach(function (e) {
+        var v = Number(e.total) || 0; totR = r2(totR + v);
+        rows.push({ label: e.partida, segs: [{ v: v, c: 'var(--brand)', t: e.partida + ': ' + fmt(v) + ' €' }], right: fmtK(v) + ' €' });
+      });
+    }
+    if (!rows.length) return '';
+    var max = 0; rows.forEach(function (x) { max = Math.max(max, Number(x.bg) || 0, x.segs[0].v); });
+    var shown = state.chartsAll ? rows : rows.slice(0, 12), more = rows.length - shown.length, ttl = 'Gasto real por partida' + (bud ? ' frente a previsto' : '');
+    var h = '<div class="chh">' + ttl + '</div>' + svgBars({ rows: shown, max: max, aria: ttl + ': ' + plural(shown.length, 'partida', 'partidas') + (bud ? '. Real ' + fmt(totR) + ' € de ' + fmt(totP) + ' € previstos' : '') });
+    if (more > 0) h += '<button class="abtn link xs" id="chBudMore" type="button">Ver todas (' + rows.length + ')</button>';
+    else if (rows.length > 12) h += '<button class="abtn link xs" id="chBudMore" type="button">Ver menos</button>';
+    h += '<p class="chf">' + (bud ? 'Real ' + fmt(totR) + ' € de ' + fmt(totP) + ' € previstos' + (totP > 0 ? ' (' + Math.round(totR / totP * 100) + ' %)' : '') : 'Total ' + fmt(totR) + ' €') + '</p>';
+    return h;
+  }
+  /** c) Pendiente por persona: barra apilada revisado / por revisar / incidencia (importes netos). */
+  function chartPending() {
+    var rows = [], tot = 0;
+    (state.rep.pending || []).forEach(function (p) {
+      var ok = 0, por = 0, inc = 0;
+      p.items.forEach(function (i) { var v = Number(i.net) || 0; if (i.review === 'Revisado') ok += v; else if (i.review === 'Incidencia') inc += v; else por += v; });
+      var t = r2(ok + por + inc); tot = r2(tot + t);
+      rows.push({ t: t, label: p.person, right: fmtK(t) + ' €', segs: [{ v: ok, c: 'var(--ok)', t: p.person + ': revisado ' + fmt(ok) + ' €' }, { v: por, c: 'var(--warn)', t: p.person + ': por revisar ' + fmt(por) + ' €' }, { v: inc, c: 'var(--danger)', t: p.person + ': con incidencia ' + fmt(inc) + ' €' }] });
+    });
+    if (!rows.length) return '';
+    rows.sort(function (a, b) { return b.t - a.t; });
+    return '<div class="chh">Pendiente por persona</div>' + svgBars({ rows: rows, aria: 'Pendiente de liquidar por persona: ' + plural(rows.length, 'persona', 'personas') + ', total ' + fmt(tot) + ' €' })
+      + legend([['Revisado', 'var(--ok)'], ['Por revisar', 'var(--warn)'], ['Incidencia', 'var(--danger)']]) + '<p class="chf">Total ' + fmt(tot) + ' €</p>';
+  }
+  /** b) IVA por trimestre: repercutido, soportado y saldo (repercutido − soportado) por trimestre con movimiento. */
+  function chartIva() {
+    var qs = (state.rep.impuestos || []).filter(function (x) { return Number(x.ivaRep) || Number(x.ivaSop) || Number(x.facturasEmitidas) || Number(x.ivaPaid); });
+    if (!qs.length) return '<div class="chh">IVA por trimestre</div><p class="muted small" style="margin:0">Todavía no hay movimientos de IVA en 2027</p>';
+    /* Ancho 460 con max-width 460px: en la pestaña Impuestos (760 px) se dibuja 1:1 y en móvil (343 px) se reduce a 0,75. */
+    var w = 460, h = 170, padL = 10, padB = 22, top = 18, gw = (w - padL * 2) / qs.length, bw = Math.max(10, Math.min(30, (gw - 24) / 3)), max = 1, out = '';
+    qs.forEach(function (q) { max = Math.max(max, Number(q.ivaRep) || 0, Number(q.ivaSop) || 0, Math.abs((Number(q.ivaRep) || 0) - (Number(q.ivaSop) || 0))); });
+    var base = h - padB, sc = (base - top) / max;
+    qs.forEach(function (q, i) {
+      var rep = Number(q.ivaRep) || 0, sop = Number(q.ivaSop) || 0, sal = r2(rep - sop), x0 = padL + i * gw + (gw - bw * 3 - 8) / 2;
+      [[rep, 'var(--brand)', 'IVA repercutido ' + fmt(rep) + ' €'], [sop, 'var(--brand-light)', 'IVA soportado ' + fmt(sop) + ' €'], [Math.abs(sal), sal > 0 ? 'var(--warn)' : 'var(--ok)', 'Saldo ' + fmt(sal) + ' € (' + (sal > 0 ? 'a ingresar' : 'a compensar') + ')']].forEach(function (b, k) {
+        var hh = Math.round(b[0] * sc * 10) / 10, x = x0 + k * (bw + 4), y = base - hh;
+        out += '<rect x="' + x + '" y="' + y + '" width="' + bw + '" height="' + hh + '" rx="2" fill="' + b[1] + '"><title>' + esc(q.quarter + ': ' + b[2]) + '</title></rect>';
+        if (b[0] > 0) out += '<text x="' + (x + bw / 2) + '" y="' + (y - 3) + '" text-anchor="middle" font-size="10" fill="var(--muted)">' + esc(fmtK(k === 2 ? sal : b[0])) + '</text>';
+      });
+      out += '<text x="' + (padL + i * gw + gw / 2) + '" y="' + (h - 6) + '" text-anchor="middle" font-size="12" fill="var(--muted)">' + esc(q.quarter) + '</text>';
+    });
+    out += '<line x1="' + padL + '" y1="' + base + '" x2="' + (w - padL) + '" y2="' + base + '" stroke="var(--line)" stroke-width="1"/>';
+    return '<div class="chh">IVA por trimestre</div><svg class="chart" style="max-width:460px" viewBox="0 0 ' + w + ' ' + h + '" width="100%" role="img" aria-label="IVA por trimestre: repercutido, soportado y saldo de ' + esc(qs.map(function (q) { return q.quarter; }).join(', ')) + '" xmlns="http://www.w3.org/2000/svg">' + out + '</svg>'
+      + legend([['Repercutido', 'var(--brand)'], ['Soportado', 'var(--brand-light)'], ['Saldo a ingresar', 'var(--warn)'], ['Saldo a compensar', 'var(--ok)']]);
+  }
+  /** d) Plazos fiscales: los próximos 90 días con «hoy» a la izquierda y cada plazo conocido marcado. */
+  function chartDeadlines() {
+    var r = state.rep, list = Array.isArray(r.deadlines) ? r.deadlines.slice() : [], nd = r.nextDeadline;
+    if (nd && nd.title && !list.some(function (d) { return d && d.date === nd.date && d.title === nd.title; })) list.push(nd);
+    list = list.filter(function (d) { return d && d.title && d.days != null && !isNaN(Number(d.days)); }).sort(function (a, b) { return Number(a.days) - Number(b.days); });
+    if (!list.length) return '';
+    var w = 300, x0 = 14, x1 = w - 14, ly = 22, n = list.length, h = ly + 18 + n * 26, out = '';
+    function xOf(d) { return Math.round((x0 + Math.max(0, Math.min(90, Number(d))) / 90 * (x1 - x0)) * 10) / 10; }
+    out += '<line x1="' + x0 + '" y1="' + ly + '" x2="' + x1 + '" y2="' + ly + '" stroke="var(--line)" stroke-width="2"/>';
+    [30, 60, 90].forEach(function (t) { var x = xOf(t); out += '<line x1="' + x + '" y1="' + (ly - 4) + '" x2="' + x + '" y2="' + (ly + 4) + '" stroke="var(--muted)" stroke-width="1"/><text x="' + x + '" y="' + (ly - 8) + '" text-anchor="middle" font-size="9" fill="var(--muted)">' + t + ' d</text>'; });
+    out += '<circle cx="' + x0 + '" cy="' + ly + '" r="4" fill="var(--text)"/><text x="' + x0 + '" y="' + (ly - 8) + '" text-anchor="start" font-size="9" fill="var(--muted)">hoy</text>';
+    list.forEach(function (d, i) {
+      var days = Number(d.days), x = xOf(days), col = days <= 7 ? 'var(--danger)' : (days <= 20 ? 'var(--warn)' : 'var(--ok)'), yt = ly + 18 + i * 26, t = d.title + (d.date ? ' · ' + dmy(d.date) : '') + ' · ' + daysText(days);
+      out += '<line x1="' + x + '" y1="' + ly + '" x2="' + x + '" y2="' + (yt - 2) + '" stroke="' + col + '" stroke-width="1" stroke-dasharray="2 2"/>'
+        + '<circle cx="' + x + '" cy="' + ly + '" r="5" fill="' + col + '"><title>' + esc(t) + '</title></circle>'
+        + '<text x="' + x0 + '" y="' + (yt + 8) + '" font-size="11" fill="var(--text)"><title>' + esc(t) + '</title><tspan fill="' + col + '" font-weight="700">' + esc(dmy(d.date) + (days > 90 ? ' (' + daysText(days) + ')' : ' · ' + daysText(days))) + '</tspan> ' + esc(trunc(d.title, 30)) + '</text>';
+    });
+    return '<div class="chh">Plazos fiscales (90 días)</div><svg class="chart" viewBox="0 0 ' + w + ' ' + h + '" width="100%" role="img" aria-label="' + esc('Plazos fiscales de los próximos 90 días: ' + list.map(function (d) { return d.title + ' el ' + dmy(d.date) + ' (' + daysText(Number(d.days)) + ')'; }).join('; ')) + '" xmlns="http://www.w3.org/2000/svg">' + out + '</svg>';
+  }
+  /** Pinta los gráficos en los huecos que existan (#chBud, #chPend, #chDl en Revisar; #chIva, #chDl2 en Impuestos). */
+  function drawCharts() {
+    var put = function (id, html) { var el = $(id); if (el) el.innerHTML = html; };
+    put('chBud', chartBudget()); put('chPend', chartPending()); put('chDl', chartDeadlines()); put('chIva', chartIva()); put('chDl2', chartDeadlines());
+    function bindMore() { var more = $('chBudMore'); if (more) more.addEventListener('click', function () { state.chartsAll = !state.chartsAll; put('chBud', chartBudget()); bindMore(); }); }
+    bindMore();
   }
   /** Dinero listo para liquidar (gastos revisados, neto) de una persona de «pending». */
   function readyOf(p) { return Math.round(p.items.filter(function (i) { return i.review === 'Revisado'; }).reduce(function (a, i) { return a + (Number(i.net) || 0); }, 0) * 100) / 100; }
   function daysText(n) { n = Number(n); return n === 0 ? 'hoy' : (n === 1 ? 'mañana' : (n > 1 ? 'en ' + n + ' días' : 'vencido hace ' + Math.abs(n) + (Math.abs(n) === 1 ? ' día' : ' días'))); }
-  /** Tarjeta «Hoy» (resumen) y avisos ámbar del servidor. */
-  function hoyHtml(list, nInc) {
-    var r = state.rep, tot = list.reduce(function (a, x) { return a + (Number(x.amount) || 0); }, 0), ready = 0, people = 0, nd = r.nextDeadline, h;
-    (r.pending || []).forEach(function (p) { var v = readyOf(p); if (v > 0) { ready += v; people++; } });
-    h = '<div class="acard hoy"><div class="hhd">Hoy</div>'
-      + '<div class="hrow"><span>Por revisar</span><b>' + (list.length ? list.length + ' (' + fmt(tot) + ' €)' : 'nada') + '</b></div>'
-      + '<div class="hrow"><span>Con incidencia</span><b>' + nInc + '</b></div>'
-      + '<div class="hrow"><span>Listo para liquidar</span><b>' + (people ? fmt(ready) + ' € (de ' + plural(people, 'persona', 'personas') + ')' : '0,00 €') + '</b></div>'
-      + (nd && nd.title ? '<div class="hrow plazo"><span>Próximo plazo: <b>' + esc(nd.title) + '</b>' + (ddmm(nd.date) ? ' · ' + esc(ddmm(nd.date)) : '') + (nd.days != null ? ' (' + esc(daysText(nd.days)) + ')' : '') + '</span></div>' : '')
-      + '</div>';
-    (r.warnings || []).forEach(function (w) { h += '<div class="note warn">' + esc(w) + '</div>'; });
-    var ai = r.ai; /* la IA es opcional: sin clave no se dice nada */
-    if (ai && ai.hasKey && ai.enabled && Number(ai.dailyMax) > 0 && Number(ai.usedToday) >= 0.8 * Number(ai.dailyMax)) h += '<div class="note warn">Hoy llevas ' + esc(Number(ai.usedToday)) + ' de ' + esc(Number(ai.dailyMax)) + ' lecturas automáticas</div>';
-    return h;
-  }
   function revFiltered() { return (state.rep.porRevisar || []).filter(function (x) { return filtMatch(state.rf, x); }); }
   function drawRevList() {
     var all = state.rep.porRevisar || [], list = revFiltered(), html = '';
     var filtered = list.length !== all.length, tot = list.reduce(function (a, x) { return a + (Number(x.amount) || 0); }, 0);
     var pp = state.rf.person && (state.rep.pending || []).filter(function (p) { return p.person === state.rf.person; })[0], pready = pp ? readyOf(pp) : 0;
     if (pready > 0) html += '<div class="note strip"><span>' + esc(state.rf.person) + ': <b>' + fmt(pready) + ' €</b> listos para liquidar</span><button id="goLiq" class="abtn go" type="button">Ir a liquidar</button></div>';
-    html += '<div class="sec"><span>' + (filtered ? 'Por revisar · ' + list.length + ' de ' + all.length : 'Por revisar') + '</span>' + (list.length > 1 ? '<button class="abtn go" id="apAll" type="button">Aprobar ' + (filtered ? 'estos ' : 'los ') + list.length + '</button>' : '') + '</div>';
+    var wide = state.wide;
+    if (wide) { var vis = {}; list.forEach(function (x) { vis[x.id] = 1; }); Object.keys(state.sel).forEach(function (k) { if (!vis[k]) delete state.sel[k]; }); }
+    html += '<div class="sec"><span>' + (filtered ? 'Por revisar · ' + list.length + ' de ' + all.length : 'Por revisar') + '</span>' + (wide ? '<span id="selBar" class="selbar"></span>' : (list.length > 1 ? '<button class="abtn go" id="apAll" type="button">Aprobar ' + (filtered ? 'estos ' : 'los ') + list.length + '</button>' : '')) + '</div>';
     if (filtered && list.length) html += '<p class="muted small rfsum">' + list.length + ' gastos · ' + fmt(tot) + ' €</p>';
     if (!all.length) html += '<p class="empty">No hay gastos por revisar.</p>';
-    else if (!list.length) html += '<p class="empty">Ningún gasto cumple los filtros. Prueba a quitar alguno.</p>';
-    list.forEach(function (x) {
-      var fl = files(x.files);
-      html += '<div class="acard" data-id="' + esc(x.id) + '"><div class="top1"><div><div class="ttl">' + esc(x.supplier || x.concept) + '</div><div class="sub2">' + esc(x.person) + ' · ' + esc(x.date) + ' · ' + esc(x.event) + '</div><div class="sub2">' + esc(x.concept) + ' · ' + esc(x.docType || '') + (x.docNumber ? ' nº ' + esc(x.docNumber) : '') + '</div></div><div class="amt">' + fmt(x.amount) + ' €</div></div>'
-        + '<div class="acts">' + fl.map(function (u, k) { return '<a class="abtn link" target="_blank" rel="noopener" href="' + esc(u) + '">Ver justificante' + (fl.length > 1 ? ' ' + (k + 1) : '') + '</a>'; }).join('')
-        + '<button class="abtn go" data-act="ap" type="button">Aprobar</button><button class="abtn wr" data-act="inc" type="button">Incidencia</button><button class="abtn link" data-act="fix" type="button">Corregir</button></div>'
-        + '<div class="inl" hidden><input type="text" placeholder="¿Qué pasa? (ej. falta el NIF)"><button class="abtn wr" data-act="incsave" type="button">Guardar</button></div></div>';
-    });
+    else if (!list.length) html += '<p class="empty">Ningún gasto cumple los filtros.</p><div class="acts" style="justify-content:center;margin-top:0"><button id="rfClear2" class="abtn link" type="button">Quitar filtros</button></div>';
+    else if (wide) {
+      html += '<div class="tblw"><table class="gt" id="rvTable"><thead><tr><th class="tdck"><input type="checkbox" id="selAll" aria-label="Marcar todos los visibles"></th><th></th><th>Fecha</th><th>Persona</th><th>Proveedor / concepto</th><th class="tdev">Evento</th><th class="tddoc">Documento</th><th class="tdamt">Importe</th><th>Acciones</th></tr></thead><tbody>'
+        + list.map(revRowHtml).join('') + '</tbody></table></div>';
+    } else list.forEach(function (x) { html += revCardHtml(x); });
     $('rfList').innerHTML = html;
+    var clr2 = $('rfClear2'); if (clr2) clr2.addEventListener('click', function () { var o = newF(); FKEYS.forEach(function (k) { state.rf[k] = o[k]; }); renderRev(); });
     var gl = $('goLiq'); if (gl) gl.addEventListener('click', function () { goLiquidar(state.rf.person); });
-    var btn = $('apAll'); if (btn) btn.addEventListener('click', function () {
+    var apAllFn = function () {
       var what = filtered ? 'los ' + list.length + ' gastos filtrados (' + fmt(tot) + ' €)' : 'los ' + list.length + ' gastos (' + fmt(tot) + ' €)';
       if (window.confirm('¿Aprobar ' + what + '? Hazlo solo si has mirado los justificantes.')) review(list.map(function (x) { return x.id; }), 'Revisado', '');
-    });
-    Array.prototype.forEach.call($('rfList').querySelectorAll('.acard'), bindCard);
+    };
+    var btn = $('apAll'); if (btn) btn.addEventListener('click', apAllFn);
+    if (wide) {
+      Array.prototype.forEach.call($('rfList').querySelectorAll('tr.trow'), bindRow);
+      var sa = $('selAll'); if (sa) sa.addEventListener('change', function () { list.forEach(function (x) { if (sa.checked) state.sel[x.id] = 1; else delete state.sel[x.id]; }); Array.prototype.forEach.call($('rfList').querySelectorAll('.rck'), function (c) { c.checked = sa.checked; }); selPaint(list, apAllFn); });
+      selPaint(list, apAllFn);
+    } else Array.prototype.forEach.call($('rfList').querySelectorAll('.acard'), bindCard);
+  }
+  /** Tarjeta de un gasto por revisar (móvil). */
+  function revCardHtml(x) {
+    var fl = files(x.files);
+    return '<div class="acard" data-id="' + esc(x.id) + '"><div class="top1">' + thumbHtml(x, fl) + '<div class="tinfo"><div class="ttl">' + esc(x.supplier || x.concept) + '</div><div class="sub2">' + esc(x.person) + ' · ' + esc(dmy(x.date)) + ' · ' + esc(x.event) + '</div><div class="sub2">' + esc(x.concept) + ' · ' + esc(x.docType || '') + (x.docNumber ? ' nº ' + esc(x.docNumber) : '') + '</div></div><div class="amt">' + fmt(x.amount) + ' €</div></div>'
+      + '<div class="acts">' + fileLinks(fl)
+      + '<button class="abtn go" data-act="ap" type="button">Aprobar</button><button class="abtn wr" data-act="inc" type="button">Incidencia</button><button class="abtn link" data-act="fix" type="button">Corregir</button></div>'
+      + '<div class="inl" hidden><input type="text" placeholder="¿Qué pasa? (ej. falta el NIF)"><button class="abtn wr" data-act="incsave" type="button">Guardar</button></div></div>';
+  }
+  /** Fila de la tabla (escritorio) + fila extra oculta con el campo de incidencia. */
+  function revRowHtml(x, i) {
+    var fl = files(x.files);
+    return '<tr class="trow' + (i % 2 ? ' odd' : '') + (state.frow === x.id ? ' row-focus' : '') + '" data-id="' + esc(x.id) + '" tabindex="0">'
+      + '<td class="tdck"><input type="checkbox" class="rck" aria-label="Marcar"' + (state.sel[x.id] ? ' checked' : '') + '></td>'
+      + '<td class="tdth">' + thumbHtml(x, fl) + '</td>'
+      + '<td class="nowrap">' + esc(dmy(x.date)) + '</td><td>' + esc(x.person) + '</td>'
+      + '<td><div class="ttl">' + esc(x.supplier || x.concept) + '</div><div class="sub2">' + esc(x.concept) + '</div><div class="sub2 xtra">' + esc(x.event) + ' · ' + esc(x.docType || '') + (x.docNumber ? ' nº ' + esc(x.docNumber) : '') + '</div></td>'
+      + '<td class="sub2 tdev">' + esc(x.event) + '</td>'
+      + '<td class="sub2 tddoc">' + esc(x.docType || '') + (x.docNumber ? '<br>nº ' + esc(x.docNumber) : '') + '</td>'
+      + '<td class="tdamt">' + fmt(x.amount) + ' €</td>'
+      + '<td class="tdact"><button class="abtn go xs" data-act="ap" type="button">Aprobar</button><button class="abtn wr xs" data-act="inc" type="button">Incidencia</button><button class="abtn link xs" data-act="fix" type="button">Corregir</button>' + fileLinks(fl, true) + '</td></tr>'
+      + '<tr class="rinl" hidden><td colspan="9"><div class="inl"><input type="text" placeholder="¿Qué pasa? (ej. falta el NIF)"><button class="abtn wr" data-act="incsave" type="button">Guardar</button></div></td></tr>';
+  }
+  /** Barra de selección de la tabla: «N seleccionados · X €» + «Aprobar seleccionados» (una sola llamada a review con todos los ids); sin selección, el botón «Aprobar los N» de siempre. */
+  function selPaint(list, apAllFn) {
+    var bar = $('selBar'); if (!bar) return;
+    var ids = Object.keys(state.sel), tot = 0; ids.forEach(function (id) { var it = findItem(id); if (it) tot += Number(it.amount) || 0; });
+    bar.innerHTML = ids.length ? '<span>' + ids.length + ' seleccionado' + (ids.length === 1 ? '' : 's') + ' · ' + fmt(tot) + ' €</span><button id="apSel" class="abtn go xs" type="button">Aprobar seleccionados</button>'
+      : (list.length > 1 ? '<button class="abtn go xs" id="apAll" type="button">Aprobar los ' + list.length + '</button>' : '');
+    var sa = $('selAll'); if (sa) { sa.checked = !!ids.length && ids.length === list.length; sa.indeterminate = !!ids.length && ids.length < list.length; }
+    var b = $('apSel'); if (b) b.addEventListener('click', function () { review(Object.keys(state.sel), 'Revisado', ''); });
+    var b2 = $('apAll'); if (b2 && apAllFn) b2.addEventListener('click', apAllFn);
   }
   function goLiquidar(person) {
-    selectTab('liq');
-    var c = Array.prototype.filter.call($('tab-liq').querySelectorAll('.acard[data-p]'), function (x) { return x.dataset.p === person; })[0];
+    var box = state.wide ? $('revRight') : $('tab-liq');
+    if (!state.wide) selectTab('liq');
+    var c = box && Array.prototype.filter.call(box.querySelectorAll('.acard[data-p]'), function (x) { return x.dataset.p === person; })[0];
     if (c) { c.scrollIntoView({ block: 'start' }); c.classList.add('flash'); setTimeout(function () { c.classList.remove('flash'); }, 2500); }
   }
-  function bindCard(c) {
-    var id = c.dataset.id, inl = c.querySelector('.inl');
-    Array.prototype.forEach.call(c.querySelectorAll('[data-act]'), function (b) {
+  /** Enlaces «Ver justificante» (uno por archivo) para la fila de acciones de una tarjeta; xs = botones pequeños (tablas). */
+  function fileLinks(fl, xs) { return fl.map(function (u, k) { return '<a class="abtn link' + (xs ? ' xs' : '') + '" target="_blank" rel="noopener" href="' + esc(u) + '">Ver justificante' + (fl.length > 1 ? ' ' + (k + 1) : '') + '</a>'; }).join(''); }
+  /** Acciones de un gasto. el = tarjeta, fila o visor; inl = el bloque .inl con el campo de incidencia (puede estar fuera de el, en la fila extra de la tabla); box = lo que se muestra/oculta (por defecto el propio .inl). */
+  function bindActs(el, id, inl, box) {
+    box = box || inl;
+    if (inl) inl.querySelector('input').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); inl.querySelector('[data-act="incsave"]').click(); } });
+    var btns = Array.prototype.slice.call(el.querySelectorAll('[data-act]'));
+    if (box && !el.contains(box)) btns = btns.concat(Array.prototype.slice.call(box.querySelectorAll('[data-act]')));
+    btns.forEach(function (b) {
       b.addEventListener('click', function () {
         var a = b.dataset.act;
         if (a === 'ap') review([id], 'Revisado', '');
-        else if (a === 'fix') { var it = findItem(id); if (it) openFix(it); }
+        else if (a === 'unap') review([id], '', '');
+        else if (a === 'fix') { var it = findItem(id); if (it) { closeViewer(); openFix(it); } }
         else if (a === 'void') { var iv = findItem(id); if (iv) voidDlg(iv); }
         else if (a === 'unliq') { var iu = findItem(id); if (iu) unliqDlg(iu); }
-        else if (a === 'inc') { inl.hidden = !inl.hidden; if (!inl.hidden) inl.querySelector('input').focus(); }
+        else if (a === 'inc') { if (!inl) return; box.hidden = !box.hidden; if (!box.hidden) inl.querySelector('input').focus(); }
         else if (a === 'incsave') { var n = inl.querySelector('input').value.trim(); if (!n) { toast('Escribe qué pasa con el gasto.'); return; } review([id], 'Incidencia', n); }
       });
     });
+    Array.prototype.forEach.call(el.querySelectorAll('.th[data-th]'), function (t) { t.addEventListener('click', function () { openViewer(t.dataset.id || id, 0); }); });
+    thObserve(el);
+  }
+  function bindCard(c) { bindActs(c, c.dataset.id, c.querySelector('.inl')); }
+  function bindRow(tr) {
+    var id = tr.dataset.id, nx = tr.nextElementSibling, inlRow = nx && nx.classList.contains('rinl') ? nx : null;
+    bindActs(tr, id, inlRow ? inlRow.querySelector('.inl') : null, inlRow);
+    tr.addEventListener('focus', function () { setFocusRow(tr, false); });
+    var ck = tr.querySelector('.rck'); if (ck) ck.addEventListener('change', function () { toggleSel(id, ck.checked); });
+  }
+  function toggleSel(id, on) { if (on) state.sel[id] = 1; else delete state.sel[id]; selPaint(revFiltered()); }
+  function setFocusRow(tr, scroll) {
+    Array.prototype.forEach.call(document.querySelectorAll('tr.row-focus'), function (t) { if (t !== tr) t.classList.remove('row-focus'); });
+    tr.classList.add('row-focus'); state.frow = tr.dataset.id;
+    if (scroll) { try { tr.focus({ preventScroll: true }); } catch (e) { tr.focus(); } tr.scrollIntoView({ block: 'nearest' }); }
+  }
+
+  /* ---------- miniaturas de justificantes (adminThumb, solo v38) ---------- */
+  var THUMBS = new Map(), THNAME = {}, thLoading = {}, thBytes = 0, thObs = null;
+  function thGet(did) {
+    if (THUMBS.has(did)) return THUMBS.get(did);
+    var v = null; try { v = sessionStorage.getItem('ga.th.' + did); if (v && !THNAME[did]) THNAME[did] = sessionStorage.getItem('ga.thn.' + did) || ''; } catch (e) { v = null; }
+    if (v) { THUMBS.set(did, v); return v; }
+    return null;
+  }
+  /** Guarda en memoria y, si cabe (~2 MB en total, nada mayor de 400 KB), en sessionStorage. Si setItem falla, se ignora. */
+  function thStore(did, data) {
+    THUMBS.set(did, data);
+    if (data === 'fail' || data.length > 400000 || thBytes + data.length > 1800000) return;
+    try { sessionStorage.setItem('ga.th.' + did, data); thBytes += data.length; if (THNAME[did]) sessionStorage.setItem('ga.thn.' + did, THNAME[did]); } catch (e) {}
+  }
+  /** Pinta la miniatura en todos los huecos de ese archivo; si falló, deja un icono de documento enlazado a Drive. */
+  function thPaint(did, data) {
+    Array.prototype.forEach.call(document.querySelectorAll('.th[data-th="' + did + '"]'), function (b) {
+      if (data && data !== 'fail') { var n = b.querySelector('.thn'); b.innerHTML = '<img alt="" src="' + esc(data) + '">' + (n ? n.outerHTML : ''); return; }
+      var a = document.createElement('a'); a.className = 'th tha'; a.href = b.dataset.url; a.target = '_blank'; a.rel = 'noopener'; a.setAttribute('aria-label', 'Ver justificante en Drive'); a.innerHTML = ICO_DOC;
+      b.parentNode.replaceChild(a, b);
+    });
+  }
+  function thLoad(did, url) {
+    var cached = thGet(did); if (cached) { thPaint(did, cached); return Promise.resolve(cached); }
+    if (!v38() || !/^https:\/\/drive\.google\.com\//.test(String(url || ''))) return Promise.resolve(null);
+    if (thLoading[did]) return thLoading[did];
+    thLoading[did] = api({ action: 'adminThumb', url: url }).then(function (res) {
+      delete thLoading[did];
+      if (res && res.error === 'Clave incorrecta') { srvErr(res); return null; }
+      var data = res && res.ok && /^data:image\/[a-z+.-]+;base64,[A-Za-z0-9+/=]+$/.test(String(res.data || '')) ? res.data : 'fail';
+      if (res && res.name) THNAME[did] = String(res.name);
+      thStore(did, data); thPaint(did, data); return data;
+    });
+    return thLoading[did];
+  }
+  /** Carga las miniaturas solo cuando entran en pantalla. */
+  function thObserve(root) {
+    var els = root.querySelectorAll('.th[data-th]'); if (!els.length) return;
+    if (!('IntersectionObserver' in window)) { Array.prototype.forEach.call(els, function (b) { thLoad(b.dataset.th, b.dataset.url); }); return; }
+    if (!thObs) thObs = new IntersectionObserver(function (entries) { entries.forEach(function (en) { if (en.isIntersecting) { thObs.unobserve(en.target); thLoad(en.target.dataset.th, en.target.dataset.url); } }); }, { rootMargin: '150px' });
+    Array.prototype.forEach.call(els, function (b) { thObs.observe(b); });
+  }
+  /** Hueco de miniatura 44×44 del primer justificante: botón (abre el visor) o, sin v38 / si falló, icono enlazado a Drive. */
+  function thumbHtml(x, fl) {
+    if (!fl.length) return '';
+    var u = fl[0], did = driveId(u), cached = thGet(did);
+    if (!v38() || cached === 'fail') return '<a class="th tha" href="' + esc(u) + '" target="_blank" rel="noopener" aria-label="Ver justificante en Drive">' + ICO_DOC + '</a>';
+    return '<button class="th" type="button" data-id="' + esc(x.id) + '" data-th="' + esc(did) + '" data-url="' + esc(u) + '" aria-label="Ver justificante">' + (cached ? '<img alt="" src="' + esc(cached) + '">' : ICO_DOC) + (fl.length > 1 ? '<span class="thn">' + fl.length + '</span>' : '') + '</button>';
+  }
+
+  /* ---------- visor del justificante (#viewer: pantalla completa en móvil, panel derecho de 420 px en escritorio) ---------- */
+  function openViewer(id, k) {
+    var it = findItem(id); if (!it) return;
+    var fl = files(it.files); if (!fl.length) return;
+    k = Math.max(0, Math.min(fl.length - 1, Number(k) || 0)); state.viewer = { id: id, k: k };
+    var u = fl[k], did = driveId(u), data = thGet(did), canAct = it.status !== 'Liquidado' && it.status !== 'Anulado' && it.review !== 'Revisado';
+    var img = function (d) { return d && d !== 'fail' ? '<img alt="Justificante" src="' + esc(d) + '">' : '<div class="vwno">' + ICO_DOC + '<span>' + (v38() ? 'Vista previa no disponible: abre el archivo en Drive' : 'Disponible al desplegar la versión 38 del servidor') + '</span></div>'; };
+    var h = '<div class="vwhd"><div><div class="ttl">' + esc(it.supplier || it.concept) + '</div><div class="sub2">' + esc(it.person) + ' · ' + esc(dmy(it.date)) + ' · ' + fmt(it.amount) + ' €</div></div><button id="vwClose" class="abtn link xs" type="button">Cerrar</button></div>'
+      + '<div class="vwimg" id="vwImg">' + (data || !v38() ? img(data) : '<div class="vwno"><div class="aispin"></div><span>Cargando…</span></div>') + '</div>'
+      + '<div class="sub2" id="vwName">' + esc(THNAME[did] || 'Justificante') + (fl.length > 1 ? ' · ' + (k + 1) + ' de ' + fl.length : '') + '</div>'
+      + '<div class="acts" style="margin-top:0"><a class="abtn link" target="_blank" rel="noopener" href="' + esc(u) + '">Abrir en Drive</a>'
+      + (fl.length > 1 ? '<button id="vwPrev" class="abtn link" type="button"' + (k > 0 ? '' : ' disabled') + '>Anterior</button><button id="vwNext" class="abtn link" type="button"' + (k < fl.length - 1 ? '' : ' disabled') + '>Siguiente</button>' : '') + '</div>'
+      + (canAct ? '<div class="acts" style="margin-top:4px;padding-top:10px;border-top:1px solid var(--line)"><button class="abtn go" data-act="ap" type="button">Aprobar</button><button class="abtn wr" data-act="inc" type="button">Incidencia</button><button class="abtn link" data-act="fix" type="button">Corregir</button></div>'
+        + '<div class="inl" hidden><input type="text" placeholder="¿Qué pasa? (ej. falta el NIF)"><button class="abtn wr" data-act="incsave" type="button">Guardar</button></div>' : '');
+    var v = $('viewer'), box = v.querySelector('.vwbox'), wasOpen = !v.hidden;
+    box.innerHTML = h; v.hidden = false; document.body.classList.add('viewer-open'); touch();
+    if (!wasOpen) state.vwFrom = document.activeElement;
+    $('vwClose').addEventListener('click', closeViewer);
+    var pv = $('vwPrev'), nx = $('vwNext');
+    if (pv) pv.addEventListener('click', function () { openViewer(id, k - 1); });
+    if (nx) nx.addEventListener('click', function () { openViewer(id, k + 1); });
+    bindActs(box, id, box.querySelector('.inl'));
+    v.addEventListener('click', vwBackdrop);
+    if (!data && v38()) thLoad(did, u).then(function (d) {
+      if (!state.viewer || state.viewer.id !== id || state.viewer.k !== k) return;
+      var im = $('vwImg'); if (im) im.innerHTML = img(d);
+      var nm = $('vwName'); if (nm && THNAME[did]) nm.textContent = THNAME[did] + (fl.length > 1 ? ' · ' + (k + 1) + ' de ' + fl.length : '');
+    });
+    if (!wasOpen) { var cb = $('vwClose'); if (cb) try { cb.focus(); } catch (e) {} }
+  }
+  function vwBackdrop(e) { if (e.target === $('viewer')) closeViewer(); }
+  function closeViewer() {
+    var v = $('viewer'); if (!v || v.hidden) { state.viewer = null; return; }
+    v.hidden = true; document.body.classList.remove('viewer-open'); state.viewer = null; v.removeEventListener('click', vwBackdrop);
+    if (state.vwFrom && state.vwFrom.focus && document.body.contains(state.vwFrom)) try { state.vwFrom.focus(); } catch (e) {}
+    state.vwFrom = null;
   }
   /** Busca un gasto por id en lo que ya está cargado (por revisar, pendientes con incidencia, histórico). */
   function findItem(id) {
@@ -221,7 +619,7 @@
       + '<p class="muted small">El gasto original queda anulado, con tu motivo, y se crea uno nuevo con estos datos y los mismos justificantes. El nuevo vuelve a quedar <b>por revisar</b>. Todo queda anotado en la pestaña «Cambios».</p>'
       + '<div class="acts"><button id="fxSave" class="abtn go" type="button">Guardar corrección</button><button id="fxCancel" class="abtn link" type="button">Cancelar</button></div><div id="fxMsg" class="msg"></div>';
     $('fixTitle').textContent = 'Corregir gasto';
-    $('fixBody').innerHTML = h; $('fix').hidden = false; document.body.classList.add('modal'); $('fix').scrollTop = 0; touch();
+    $('fixBody').innerHTML = h; openModal();
     $('fxCon').addEventListener('change', function () { $('fxIrW').hidden = $('fxCon').value !== m.honorarios; });
     $('fxCancel').addEventListener('click', closeFix);
     $('fxSave').addEventListener('click', function () {
@@ -248,7 +646,7 @@
     $('fixTitle').textContent = o.title;
     $('fixBody').innerHTML = o.intro + '<div class="frm"><label>' + esc(o.label || 'Motivo (obligatorio)') + '<input id="rsWhy" type="text" maxlength="200" placeholder="' + esc(o.ph || '') + '"></label></div>'
       + '<div class="acts"><button id="rsOk" class="abtn wr" type="button">' + esc(o.ok) + '</button><button id="rsCancel" class="abtn link" type="button">Cancelar</button></div><div id="rsMsg" class="msg"></div>';
-    $('fix').hidden = false; document.body.classList.add('modal'); $('fix').scrollTop = 0; touch();
+    openModal();
     $('rsCancel').addEventListener('click', closeFix);
     $('rsOk').addEventListener('click', function () {
       var why = $('rsWhy').value.trim(); if (!why) { msg('rsMsg', 'Escribe el motivo.', false); return; }
@@ -260,7 +658,7 @@
       });
     });
   }
-  function itemLine(it) { return '<p class="muted small" style="margin:0 0 8px"><b>' + esc(it.supplier || it.concept) + '</b> · ' + esc(it.person) + ' · ' + esc(it.date) + ' · ' + fmt(it.amount) + ' €</p>'; }
+  function itemLine(it) { return '<p class="muted small" style="margin:0 0 8px"><b>' + esc(it.supplier || it.concept) + '</b> · ' + esc(it.person) + ' · ' + esc(dmy(it.date)) + ' · ' + fmt(it.amount) + ' €</p>'; }
   function voidDlg(it) {
     openReason({ title: 'Anular gasto', ok: 'Sí, anular el gasto', ph: 'ej. duplicado, no es del equipo',
       intro: itemLine(it) + '<p class="muted small">El gasto queda <b>anulado</b>: deja de contar en liquidaciones e impuestos. No se borra; queda anotado con tu motivo en la pestaña «Cambios».</p>',
@@ -273,8 +671,34 @@
       call: function (why) { return { action: 'unliquidate', person: it.person, ids: [it.id], reason: why }; },
       after: function () { state.hist = null; reload('Liquidación deshecha: el gasto vuelve a estar pendiente.'); } });
   }
-  function closeFix() { $('fix').hidden = true; document.body.classList.remove('modal'); }
-  function srvErr(res, def) { var e = res && res.error; return e === 'Clave incorrecta' ? 'Esta función aún no está en el servidor (falta desplegar la versión nueva).' : (e || def); }
+  /** Abre el cuadro (#fix) con lo que ya haya en #fixBody: recuerda quién tenía el foco y lo lleva al primer campo (o al primer botón). */
+  function openModal() {
+    state.fixFrom = document.activeElement;
+    $('fix').hidden = false; document.body.classList.add('modal'); $('fix').scrollTop = 0; touch();
+    var first = $('fixBody').querySelector('input:not([type="hidden"]), select, textarea') || $('fixBody').querySelector('button');
+    if (first) try { first.focus(); } catch (e) {}
+  }
+  function closeFix() {
+    var wasOpen = !$('fix').hidden;
+    $('fix').hidden = true; document.body.classList.remove('modal');
+    if (wasOpen && state.fixFrom && state.fixFrom.focus && document.body.contains(state.fixFrom)) try { state.fixFrom.focus(); } catch (e) {}
+    state.fixFrom = null;
+  }
+  /* Teclado en el cuadro: Esc cierra; Enter en un campo de texto pulsa el botón principal (el primero de .acts). */
+  document.addEventListener('keydown', function (e) {
+    if ($('fix').hidden) return;
+    if (e.key === 'Escape' || e.key === 'Esc') { e.preventDefault(); closeFix(); return; }
+    if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT' && ['checkbox', 'file', 'radio'].indexOf(e.target.type) < 0 && $('fixBody').contains(e.target)) {
+      var main = $('fixBody').querySelector('.acts button'); if (main) { e.preventDefault(); main.click(); }
+    }
+  });
+  /** Texto de error del servidor. «Clave incorrecta» en una sesión abierta = la clave ya no vale: se cierra la sesión y se avisa en el acceso. */
+  function srvErr(res, def) {
+    var e = res && res.error;
+    if (e === 'Clave incorrecta') { keyGone(); return KEY_GONE; }
+    if (/^Acción desconocida/.test(String(e || ''))) return 'Esta función aún no está en el servidor (falta desplegar la versión nueva).';
+    return e || def;
+  }
 
   /* ---------- pestaña Histórico ---------- */
   function loadHist(force) {
@@ -288,38 +712,107 @@
   function renderHis() {
     var h = state.hist, f = state.hf;
     $('tab-his').innerHTML = filtHtml('hf', f, h.items, true) + '<div id="hfList"></div>';
-    filtBind('hf', f, function () { state.hshown = 40; drawHis(); }, renderHis);
+    filtBind('hf', f, function () { state.hshown = PAGE; drawHis(); }, renderHis);
     drawHis();
+  }
+  /** Estado, pills y permisos de un gasto del histórico (lo comparten tarjetas y filas). */
+  function hisMeta(x) {
+    var m = { fl: files(x.files) };
+    m.cls = x.status === 'Liquidado' ? 'rev' : (x.status === 'Anulado' ? 'inc' : ''); m.lab = x.status === 'Pendiente' ? 'Por liquidar' : (x.status === 'No aplica' ? 'Sin liquidar' : x.status);
+    m.statusPill = '<span class="pill ' + m.cls + '">' + esc(m.lab) + '</span>' + (x.status === 'Liquidado' && x.paidOn ? ' <span class="hd">' + esc(dmy(x.paidOn)) + '</span>' : '');
+    m.rv = x.status === 'Anulado' ? '' : (x.review ? '<span class="pill ' + (x.review === 'Revisado' ? 'rev' : 'inc') + '">' + esc(x.review) + '</span>' : '<span class="pill">Por revisar</span>');
+    m.auto = String(x.reviewNote || '').indexOf('Auto') >= 0 && x.status !== 'Anulado' ? ' <span class="pill auto">Auto</span>' : '';
+    m.canFix = x.status !== 'Liquidado' && x.status !== 'Anulado'; m.canUnliq = x.status === 'Liquidado'; m.canUnap = m.canFix && x.review === 'Revisado';
+    m.acts = function (xs) { return fileLinks(m.fl, xs) + (m.canUnap ? '<button class="abtn link' + (xs ? ' xs' : '') + '" data-act="unap" type="button">Quitar aprobación</button>' : '') + (m.canFix ? '<button class="abtn link' + (xs ? ' xs' : '') + '" data-act="fix" type="button">Corregir</button><button class="abtn wr' + (xs ? ' xs' : '') + '" data-act="void" type="button">Anular</button>' : '') + (m.canUnliq ? '<button class="abtn wr' + (xs ? ' xs' : '') + '" data-act="unliq" type="button">Deshacer liquidación</button>' : ''); };
+    m.notes = (x.status === 'Anulado' && x.voidNote ? '<div class="sub2">' + esc(x.voidNote) + '</div>' : '') + (x.review === 'Incidencia' && x.reviewNote ? '<div class="sub2">' + esc(x.reviewNote) + '</div>' : '');
+    return m;
+  }
+  function hisCardHtml(x) {
+    var m = hisMeta(x);
+    return '<div class="acard" data-id="' + esc(x.id) + '"><div class="top1"><div><div class="ttl">' + esc(x.supplier || x.concept) + '</div><div class="sub2">' + esc(x.person) + ' · ' + esc(dmy(x.date)) + ' · ' + esc(x.event) + '</div><div class="sub2">' + esc(x.concept) + ' · ' + esc(x.docType || '') + (x.docNumber ? ' nº ' + esc(x.docNumber) : '') + '</div>'
+      + '<div class="sub2">' + m.statusPill + ' ' + m.rv + m.auto + '</div>' + m.notes + '</div><div class="amt">' + fmt(x.amount) + ' €</div></div>'
+      + ((m.fl.length || m.canFix || m.canUnliq) ? '<div class="acts">' + m.acts(false) + '</div>' : '') + '</div>';
+  }
+  function hisRowHtml(x, i) {
+    var m = hisMeta(x);
+    return '<tr class="trow' + (i % 2 ? ' odd' : '') + '" data-id="' + esc(x.id) + '"><td class="nowrap">' + esc(dmy(x.date)) + '</td><td>' + esc(x.person) + '</td>'
+      + '<td><div class="ttl">' + esc(x.supplier || x.concept) + '</div><div class="sub2">' + esc(x.concept) + (x.docNumber ? ' · nº ' + esc(x.docNumber) : '') + '</div>' + m.notes + '</td>'
+      + '<td class="sub2">' + esc(x.event) + '</td><td class="nowrap">' + m.statusPill + '</td><td class="nowrap">' + m.rv + m.auto + '</td>'
+      + '<td class="tdamt">' + fmt(x.amount) + ' €</td><td class="tdact">' + m.acts(true) + '</td></tr>';
+  }
+  /** Orden de la tabla del histórico (fecha, persona, importe o estado); empate: fecha más reciente primero. */
+  function hisSorted(list) {
+    var k = state.hsort.k, d = state.hsort.d, ord = { 'Pendiente': 1, 'No aplica': 2, 'Liquidado': 3, 'Anulado': 4 };
+    return list.slice().sort(function (a, b) {
+      var va, vb;
+      if (k === 'amount') { va = Number(a.amount) || 0; vb = Number(b.amount) || 0; }
+      else if (k === 'status') { va = ord[a.status] || 9; vb = ord[b.status] || 9; }
+      else { va = String(a[k] || '').toLowerCase(); vb = String(b[k] || '').toLowerCase(); }
+      if (va < vb) return -d; if (va > vb) return d;
+      return String(a.date) < String(b.date) ? 1 : (String(a.date) > String(b.date) ? -1 : 0);
+    });
   }
   function drawHis() {
     var f = state.hf, list = state.hist.items.filter(function (x) { return filtMatch(f, x) && (f.status ? x.status === f.status : x.status !== 'Anulado'); });
+    if (state.wide) list = hisSorted(list);
     var shown = list.slice(0, state.hshown), tot = list.reduce(function (a, x) { return a + (Number(x.amount) || 0); }, 0), html = '';
     html += '<div class="sec"><span>' + list.length + ' gasto' + (list.length === 1 ? '' : 's') + '</span><span>' + fmt(tot) + ' €</span></div>';
     if (state.hist.total > state.hist.items.length) html += '<p class="muted small rfsum">Se cargan los ' + state.hist.items.length + ' más recientes de ' + state.hist.total + '.</p>';
     if (!list.length) html += '<p class="empty">Ningún gasto cumple los filtros.</p>';
-    shown.forEach(function (x) {
-      var cls = x.status === 'Liquidado' ? 'rev' : (x.status === 'Anulado' ? 'inc' : ''), lab = x.status === 'Pendiente' ? 'Por liquidar' : (x.status === 'No aplica' ? 'Sin liquidar' : x.status);
-      var rv = x.status === 'Anulado' ? '' : (x.review ? ' <span class="pill ' + (x.review === 'Revisado' ? 'rev' : 'inc') + '">' + esc(x.review) + '</span>' : ' <span class="pill">Por revisar</span>');
-      var fl = files(x.files), canFix = x.status !== 'Liquidado' && x.status !== 'Anulado', canUnliq = x.status === 'Liquidado';
-      var auto = String(x.reviewNote || '').indexOf('Auto') >= 0 && x.status !== 'Anulado' ? ' <span class="pill auto">Auto</span>' : '';
-      html += '<div class="acard" data-id="' + esc(x.id) + '"><div class="top1"><div><div class="ttl">' + esc(x.supplier || x.concept) + '</div><div class="sub2">' + esc(x.person) + ' · ' + esc(x.date) + ' · ' + esc(x.event) + '</div><div class="sub2">' + esc(x.concept) + ' · ' + esc(x.docType || '') + (x.docNumber ? ' nº ' + esc(x.docNumber) : '') + '</div>'
-        + '<div class="sub2"><span class="pill ' + cls + '">' + esc(lab) + '</span>' + (x.status === 'Liquidado' && x.paidOn ? ' ' + esc(x.paidOn) : '') + rv + auto + '</div>'
-        + (x.status === 'Anulado' && x.voidNote ? '<div class="sub2">' + esc(x.voidNote) + '</div>' : '') + (x.review === 'Incidencia' && x.reviewNote ? '<div class="sub2">' + esc(x.reviewNote) + '</div>' : '') + '</div><div class="amt">' + fmt(x.amount) + ' €</div></div>'
-        + ((fl.length || canFix || canUnliq) ? '<div class="acts">' + fl.map(function (u, k) { return '<a class="abtn link" target="_blank" rel="noopener" href="' + esc(u) + '">Ver justificante' + (fl.length > 1 ? ' ' + (k + 1) : '') + '</a>'; }).join('') + (canFix ? '<button class="abtn link" data-act="fix" type="button">Corregir</button><button class="abtn wr" data-act="void" type="button">Anular</button>' : '') + (canUnliq ? '<button class="abtn wr" data-act="unliq" type="button">Deshacer liquidación</button>' : '') + '</div>' : '') + '</div>';
-    });
+    else if (state.wide) {
+      var th = function (k, label, cls) { var on = state.hsort.k === k; return '<th class="sortable' + (on ? (state.hsort.d > 0 ? ' sort-asc' : ' sort-desc') : '') + (cls ? ' ' + cls : '') + '" data-sort="' + k + '" tabindex="0" role="button" aria-sort="' + (on ? (state.hsort.d > 0 ? 'ascending' : 'descending') : 'none') + '">' + label + '</th>'; };
+      html += '<div class="tblw"><table class="gt" id="hsTable"><thead><tr>' + th('date', 'Fecha') + th('person', 'Persona') + '<th>Proveedor / concepto</th><th>Evento</th>' + th('status', 'Estado') + '<th>Revisión</th>' + th('amount', 'Importe', 'tdamt') + '<th>Acciones</th></tr></thead><tbody>' + shown.map(hisRowHtml).join('') + '</tbody></table></div>';
+    } else shown.forEach(function (x) { html += hisCardHtml(x); });
     if (list.length > shown.length) html += '<button id="hisMore" class="btn" type="button">Mostrar más (' + (list.length - shown.length) + ')</button>';
     $('hfList').innerHTML = html;
-    var more = $('hisMore'); if (more) more.addEventListener('click', function () { state.hshown += 40; drawHis(); });
-    Array.prototype.forEach.call($('hfList').querySelectorAll('.acard'), bindCard);
+    var more = $('hisMore'); if (more) more.addEventListener('click', function () { state.hshown += PAGE; drawHis(); });
+    if (state.wide) {
+      Array.prototype.forEach.call($('hfList').querySelectorAll('tr.trow'), function (tr) { bindActs(tr, tr.dataset.id, null); });
+      Array.prototype.forEach.call($('hfList').querySelectorAll('th[data-sort]'), function (h) {
+        var go = function () { var k = h.dataset.sort; if (state.hsort.k === k) state.hsort.d = -state.hsort.d; else state.hsort = { k: k, d: (k === 'date' || k === 'amount') ? -1 : 1 }; state.hshown = PAGE; drawHis(); };
+        h.addEventListener('click', go); h.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+      });
+    } else Array.prototype.forEach.call($('hfList').querySelectorAll('.acard'), bindCard);
   }
+  /** status: 'Revisado' (aprobar), 'Incidencia' (con nota) o '' (quitar la aprobación: vuelve a «por revisar»). Al aprobar un solo gasto, el aviso lleva «Deshacer» 6 s. */
+  /* Sin pantalla bloqueada: se aplica el cambio en local, se vuelve a dibujar y se refresca el informe en segundo plano. */
   function review(ids, status, note) {
-    busy(true, 'Guardando…'); touch();
+    touch();
     api({ action: 'adminReview', ids: ids, status: status, note: note }).then(function (res) {
-      busy(false); if (!res || !res.ok) { toast((res && res.error) || 'No se pudo guardar'); return; }
-      var n = res.n != null ? Number(res.n) : ids.length, nf = res.noEncontrados, nfn = Array.isArray(nf) ? nf.length : (Number(nf) || 0);
-      var m = n === 0 ? 'No se ha cambiado ningún gasto' : (status === 'Revisado' ? (n === 1 ? '1 gasto aprobado' : n + ' gastos aprobados') : (n === 1 ? 'Incidencia anotada en 1 gasto' : 'Incidencia anotada en ' + n + ' gastos'));
+      if (!res || !res.ok) { toast(srvErr(res, 'No se pudo guardar')); return; }
+      var n = res.n != null ? Number(res.n) : ids.length, nf = res.noEncontrados, nfn = Array.isArray(nf) ? nf.length : (Number(nf) || 0), m;
+      if (n === 0) m = 'No se ha cambiado ningún gasto';
+      else if (status === 'Revisado') m = n === 1 ? '1 gasto aprobado' : n + ' gastos aprobados';
+      else if (status === 'Incidencia') m = n === 1 ? 'Incidencia anotada en 1 gasto' : 'Incidencia anotada en ' + n + ' gastos';
+      else m = n === 1 ? 'Aprobación quitada: el gasto vuelve a estar por revisar' : 'Aprobación quitada: ' + n + ' gastos vuelven a estar por revisar';
       if (nfn) m += ' · ' + (nfn === 1 ? '1 no se ha encontrado' : nfn + ' no se han encontrado');
-      reload(m);
+      var undo = status === 'Revisado' && ids.length === 1 && n === 1 ? { ms: 6000, action: 'Deshacer', onAction: function () { review(ids, '', ''); } } : null;
+      if (n > 0) applyReviewLocal(ids, status, note);
+      ids.forEach(function (id) { delete state.sel[id]; });
+      if (state.viewer && ids.indexOf(state.viewer.id) >= 0) closeViewer();
+      renderRev(); if (!state.wide) renderLiq();
+      if (state.tab === 'his' && state.hist) drawHis();
+      toast(m, undo);
+      refreshBg();
+    });
+  }
+  /** Aplica una revisión en los datos ya cargados (porRevisar, pending e histórico) para redibujar sin esperar al servidor. */
+  function applyReviewLocal(ids, status, note) {
+    var r = state.rep, stamp = today() + (note ? ' · ' + note : '');
+    r.porRevisar = r.porRevisar || []; r.pending = r.pending || [];
+    ids.forEach(function (id) {
+      var it = findItem(id); if (!it) return;
+      var mark = function (i) { if (i.id === id) { i.review = status; i.reviewNote = status ? stamp : ''; } };
+      r.pending.forEach(function (p) { p.items.forEach(mark); });
+      if (state.hist) state.hist.items.forEach(mark);
+      if (status) {
+        r.porRevisar = r.porRevisar.filter(function (x) { return x.id !== id; });
+        if (it.status === 'Pendiente') {
+          var p = r.pending.filter(function (q) { return q.person === it.person; })[0];
+          if (!p) { p = { person: it.person, total: 0, count: 0, items: [] }; r.pending.push(p); }
+          if (!p.items.some(function (i) { return i.id === id; })) { var net = it.net != null ? Number(it.net) || 0 : Number(it.amount) || 0; p.items.push(Object.assign({}, it, { review: status, reviewNote: stamp, net: net })); p.total = r2(p.total + net); p.count++; }
+        }
+      } else if (!r.porRevisar.some(function (x) { return x.id === id; })) r.porRevisar.push(Object.assign({}, it, { review: '', reviewNote: '' }));
     });
   }
 
@@ -333,33 +826,46 @@
     if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t).then(function () { return true; }, function () { return legacy(); });
     return Promise.resolve(legacy());
   }
+  /** En móvil pinta en la pestaña Liquidar; en escritorio, en la columna derecha de Revisar (y la pestaña queda oculta). */
   function renderLiq() {
+    if (state.wide) { var rr = $('revRight'); if (rr) renderLiqInto(rr); $('tab-liq').innerHTML = '<p class="empty">En pantalla ancha, la liquidación está en la columna derecha de Revisar.</p>'; }
+    else renderLiqInto($('tab-liq'));
+  }
+  function renderLiqInto(box) {
     var r = state.rep, html = '', trf = (r.pending || []).filter(function (p) { return readyOf(p) > 0; });
     html += '<div class="sec"><span>Pendiente de liquidar</span>' + (trf.length ? '<button id="copyTr" class="abtn link" type="button">Copiar lista de transferencias</button>' : '') + '</div>';
     if (!(r.pending || []).length) html += '<p class="empty">No hay nada pendiente de liquidar.</p>';
     (r.pending || []).forEach(function (p) {
-      var ok = p.items.filter(function (i) { return i.review === 'Revisado'; }), okTot = ok.reduce(function (a, i) { return a + (Number(i.net) || 0); }, 0), sin = p.items.length - ok.length;
-      html += '<div class="acard" data-p="' + esc(p.person) + '"><div class="top1"><div><div class="ttl">' + esc(p.person) + '</div><div class="sub2">' + p.items.length + ' gasto(s) pendiente(s) · total ' + fmt(p.total) + ' €</div></div><div class="amt">' + fmt(okTot) + ' €</div></div>';
-      html += '<div style="margin-top:6px">' + p.items.map(function (i) { var cls = i.review === 'Revisado' ? 'rev' : (i.review === 'Incidencia' ? 'inc' : ''); return '<div class="qrow"><span>' + esc(i.supplier || i.concept) + ' <span class="hd">' + esc(i.date) + '</span></span><span class="pill ' + cls + '">' + esc(i.review || 'Por revisar') + '</span><span class="n">' + fmt(i.net) + ' €</span></div>'; }).join('') + '</div>';
-      html += '<div class="sub2" style="margin-top:6px">' + (sin ? sin + ' sin revisar: no se incluyen en la transferencia.' : 'Todo revisado.') + '</div>';
+      var ok = p.items.filter(function (i) { return i.review === 'Revisado'; }), okTot = ok.reduce(function (a, i) { return a + (Number(i.net) || 0); }, 0);
+      var nPor = p.items.filter(function (i) { return !i.review; }).length, nInc = p.items.filter(function (i) { return i.review === 'Incidencia'; }).length, sin = nPor + nInc, sinTxt = [];
+      if (nPor) sinTxt.push(nPor + ' por revisar'); if (nInc) sinTxt.push(nInc + ' con incidencia');
+      html += '<div class="acard" data-p="' + esc(p.person) + '"><div class="top1"><div><div class="ttl">' + esc(p.person) + '</div><div class="sub2">' + plural(p.items.length, 'gasto pendiente', 'gastos pendientes') + ' · total ' + fmt(p.total) + ' €</div></div><div class="amt">' + fmt(okTot) + ' €</div></div>';
+      html += '<div style="margin-top:6px">' + p.items.map(function (i) {
+        var cls = i.review === 'Revisado' ? 'rev' : (i.review === 'Incidencia' ? 'inc' : '');
+        var unap = i.review === 'Revisado' ? ' <button class="abtn link xs" data-unap="' + esc(i.id) + '" type="button">Quitar aprobación</button>' : '';
+        return '<div class="qrow"><span>' + esc(i.supplier || i.concept) + ' <span class="hd">' + esc(dmy(i.date)) + '</span>' + unap + '</span><span class="pill ' + cls + '">' + esc(i.review || 'Por revisar') + '</span><span class="n">' + fmt(i.net) + ' €</span></div>';
+      }).join('') + '</div>';
+      html += '<div class="sub2" style="margin-top:6px">' + (sin ? sinTxt.join(' · ') + ': no se ' + (sin === 1 ? 'incluye' : 'incluyen') + ' en la transferencia.' : 'Todo revisado.') + '</div>';
       html += '<div class="acts"><button class="abtn go" data-act="liq" type="button"' + (okTot > 0 ? '' : ' disabled') + '>Liquidar lo revisado (' + fmt(okTot) + ' €)</button></div>'
         + '<div class="inl" hidden><input type="text" placeholder="Nota (ej. transferencia 27/11)" value="transferencia ' + today().slice(8, 10) + '/' + today().slice(5, 7) + '"><button class="abtn go" data-act="liqgo" type="button">Confirmar</button></div></div>';
     });
-    $('tab-liq').innerHTML = html;
-    var ct = $('copyTr'); if (ct) ct.addEventListener('click', function () {
+    box.innerHTML = html;
+    var ct = box.querySelector('#copyTr'); if (ct) ct.addEventListener('click', function () {
       var d = today(), lines = trf.map(function (p) { return p.person + ' · ' + fmt(readyOf(p)) + ' € · transferencia ' + d.slice(8, 10) + '/' + d.slice(5, 7); }), text = lines.join('\n');
       touch();
       copyText(text).then(function (ok) { toast(ok ? 'Copiada la lista: ' + plural(lines.length, 'transferencia', 'transferencias') + '. Pégala donde la necesites.' : 'No se pudo copiar. Hazlo a mano o prueba con otro navegador.'); });
     });
-    Array.prototype.forEach.call($('tab-liq').querySelectorAll('.acard'), function (c) {
+    Array.prototype.forEach.call(box.querySelectorAll('.acard'), function (c) {
       var person = c.dataset.p, p = (state.rep.pending || []).filter(function (x) { return x.person === person; })[0], inl = c.querySelector('.inl');
       var ok = p.items.filter(function (i) { return i.review === 'Revisado'; }), okTot = Math.round(ok.reduce(function (a, i) { return a + (Number(i.net) || 0); }, 0) * 100) / 100;
-      c.querySelector('[data-act="liq"]').addEventListener('click', function () { inl.hidden = !inl.hidden; });
+      Array.prototype.forEach.call(c.querySelectorAll('[data-unap]'), function (b) { b.addEventListener('click', function () { review([b.dataset.unap], '', ''); }); });
+      c.querySelector('[data-act="liq"]').addEventListener('click', function () { inl.hidden = !inl.hidden; if (!inl.hidden) inl.querySelector('input').focus(); });
+      inl.querySelector('input').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); c.querySelector('[data-act="liqgo"]').click(); } });
       c.querySelector('[data-act="liqgo"]').addEventListener('click', function () {
         var note = inl.querySelector('input').value.trim();
-        if (!window.confirm('Vas a marcar como liquidados ' + ok.length + ' gasto(s) de ' + person + ' por ' + fmt(okTot) + ' €. Esto no mueve dinero: solo lo anota. ¿Seguro?')) return;
+        if (!window.confirm('Vas a marcar como liquidados ' + plural(ok.length, 'gasto', 'gastos') + ' de ' + person + ' por ' + fmt(okTot) + ' €. Esto no mueve dinero: solo lo anota. ¿Seguro?')) return;
         busy(true, 'Liquidando…'); touch();
-        api({ action: 'liquidate', person: person, ids: ok.map(function (i) { return i.id; }), expectedTotal: okTot, note: note }).then(function (res) { busy(false); if (!res || !res.ok) { toast((res && res.error) || 'No se pudo liquidar'); return; } reload('Liquidado: ' + fmt(res.total) + ' € de ' + person); });
+        api({ action: 'liquidate', person: person, ids: ok.map(function (i) { return i.id; }), expectedTotal: okTot, note: note }).then(function (res) { busy(false); if (!res || !res.ok) { toast(srvErr(res, 'No se pudo liquidar')); return; } reload('Liquidado: ' + fmt(res.total) + ' € de ' + person); });
       });
     });
   }
@@ -367,10 +873,12 @@
   /* ---------- pestaña Impuestos ---------- */
   function renderImp() {
     var r = state.rep, t = r.impuestos || [], html = '';
+    /* Gráficos arriba: IVA por trimestre siempre; la línea de plazos solo en móvil (en escritorio está en la columna izquierda de Revisar). */
+    html += '<div id="chIva" class="chart-box"></div>' + (state.wide ? '' : '<div id="chDl2" class="chart-box"></div>');
     html += '<div class="sec"><span>IVA e IRPF por trimestre</span></div>';
     var cy = r.ivaCarry;
     html += '<div class="acard"><div class="top1"><div><div class="ttl">Saldo de IVA a favor de 2026' + (cy ? ' <span class="pill ' + (cy.status === 'definitivo' ? 'rev' : 'pend') + '">' + (cy.status === 'definitivo' ? 'Definitivo' : 'Provisional') + '</span>' : '') + '</div>'
-      + '<div class="sub2">' + (cy ? 'A compensar en 2027' + (ddmm(cy.at) ? ' · anotado el ' + esc(ddmm(cy.at)) : '') : 'Todavía no hay saldo anotado.') + '</div>' + (cy && cy.note ? '<div class="sub2">' + esc(cy.note) + '</div>' : '') + '</div>'
+      + '<div class="sub2">' + (cy ? 'A compensar en 2027' + (cy.at ? ' · anotado el ' + esc(dmy(cy.at)) : '') : 'Todavía no hay saldo anotado.') + '</div>' + (cy && cy.note ? '<div class="sub2">' + esc(cy.note) + '</div>' : '') + '</div>'
       + '<div class="amt">' + (cy ? fmt(cy.amount) + ' €' : '—') + '</div></div>'
       + '<details class="more2" style="margin:10px 0 0"><summary>Cambiar el saldo</summary><div class="frm"><div class="row"><input id="cAmt" type="text" inputmode="decimal" placeholder="Importe (€)" value="' + (cy ? esc(String(cy.amount).replace('.', ',')) : '') + '"><select id="cSt"><option value="provisional"' + (cy && cy.status === 'definitivo' ? '' : ' selected') + '>Provisional</option><option value="definitivo"' + (cy && cy.status === 'definitivo' ? ' selected' : '') + '>Definitivo</option></select></div>'
       + '<input id="cNote" type="text" placeholder="Nota (ej. según el modelo 303 del 4T)"><p class="muted small" style="margin:0">«Provisional» si la cifra aún puede cambiar; «Definitivo» si ya está presentada.</p><button id="cGo" class="abtn go" type="button">Guardar saldo</button><div id="cMsg" class="msg"></div></div></details></div>';
@@ -378,7 +886,7 @@
       var mov = x.facturasEmitidas || x.ivaSop || x.irpf || x.ivaPaid || x.irpfPaid;
       if (!mov && !x.closed) return;
       var lt = x.late || {}, late = x.closed && (Number(lt.ivaRep) || Number(lt.ivaSop) || Number(lt.irpf));
-      html += '<div class="acard"><div class="top1"><div class="ttl">' + esc(x.quarter) + (x.closed ? ' <span class="pill rev">Cerrado ' + esc(ddmm(x.closed)) + '</span>' : '') + '</div><div class="amt">IVA a ingresar ' + fmt(x.ivaToPay) + ' €</div></div>'
+      html += '<div class="acard"><div class="top1"><div class="ttl">' + esc(x.quarter) + (x.closed ? ' <span class="pill rev">Cerrado ' + esc(dmy(x.closed)) + '</span>' : '') + '</div><div class="amt">IVA a ingresar ' + fmt(x.ivaToPay) + ' €</div></div>'
         + '<div class="qrow"><span>IVA repercutido / soportado</span><span class="n">' + fmt(x.ivaRep) + ' €</span><span class="n">' + fmt(x.ivaSop) + ' €</span></div>'
         + '<div class="qrow"><span>Saldo a compensar (anterior → siguiente)</span><span class="n">' + fmt(x.carryIn) + ' €</span><span class="n">' + fmt(x.carryOut) + ' €</span></div>'
         + '<div class="qrow"><span>IVA ingresado / pendiente</span><span class="n">' + fmt(x.ivaPaid) + ' €</span><span class="n">' + fmt(x.ivaPending) + ' €</span></div>'
@@ -388,7 +896,8 @@
     });
     if (!t.some(function (x) { return x.facturasEmitidas || x.ivaSop || x.irpf || x.ivaPaid || x.irpfPaid || x.closed; })) html += '<p class="empty">Todavía no hay movimientos de IVA o IRPF en 2027.</p>';
     if (r.impuestos2026T4) html += '<p class="muted small">2026-T4 (se declara con el Excel de 2026): IVA soportado deducible registrado aquí ' + fmt(r.impuestos2026T4.ivaSop) + ' €, IRPF retenido ' + fmt(r.impuestos2026T4.irpf) + ' €.</p>';
-    var qopts = QUARTERS.slice(1).map(function (q) { return '<option>' + q + '</option>'; }).join(''), allq = QUARTERS.map(function (q) { return '<option>' + q + '</option>'; }).join('');
+    /* El trimestre del pago viene preseleccionado con el trimestre fiscal en curso (según la fecha de hoy), si está en la lista. */
+    var curQ = fiscalQuarter(today()), qopts = QUARTERS.slice(1).map(function (q) { return '<option' + (q === curQ ? ' selected' : '') + '>' + q + '</option>'; }).join(''), allq = QUARTERS.map(function (q) { return '<option>' + q + '</option>'; }).join('');
     html += '<details class="more2"><summary>Anotar un pago de impuestos</summary><div class="frm"><div class="row"><select id="pTax"><option>IVA</option><option>IRPF</option></select><select id="pQ">' + qopts + '</select></div>'
       + '<div class="row"><input id="pAmt" type="text" inputmode="decimal" placeholder="Importe (€)"><input id="pDate" type="date" value="' + today() + '"></div><input id="pNote" type="text" placeholder="Nota (ej. 303 del 1T)"><button id="pGo" class="abtn go" type="button">Anotar pago</button><div id="pMsg" class="msg"></div></div></details>';
     html += '<details class="more2"><summary>Registrar factura emitida</summary><div class="frm"><div class="row"><input id="eDate" type="date" value="' + today() + '"><input id="eNum" type="text" placeholder="Nº factura"></div>'
@@ -396,12 +905,14 @@
       + '<input id="eBase" type="text" inputmode="decimal" placeholder="Base imponible (€)"><input id="eNote" type="text" placeholder="Notas (opcional)"><input id="eFile" type="file" accept="application/pdf,image/*"><label class="check"><input id="eCredit" type="checkbox"> Es un abono (importe en negativo)</label><button id="eGo" class="abtn go" type="button">Registrar factura</button><div id="eMsg" class="msg"></div></div></details>';
     html += '<details class="more2"><summary>Exportar para la gestoría</summary><div class="frm"><div class="row"><select id="xFrom">' + allq + '</select><select id="xTo">' + allq + '</select></div><button id="xGo" class="abtn go" type="button">Crear hoja de exportación</button><div id="xMsg" class="msg"></div></div></details>';
     html += '<div class="sec"><span>Facturas emitidas recientes</span></div>';
-    var em = r.emitidas || []; html += em.length ? em.map(function (e) { return '<div class="acard"><div class="top1"><div><div class="ttl">' + esc(e.client) + '</div><div class="sub2">nº ' + esc(e.number) + ' · ' + esc(e.date) + ' · ' + esc(e.quarter) + '</div></div><div class="amt">' + fmt(e.total) + ' €</div></div><div class="acts"><button class="abtn wr" data-act="ivoid" data-id="' + esc(e.id) + '" type="button">Anular</button></div></div>'; }).join('') : '<p class="empty">Aún no hay facturas emitidas de 2027.</p>';
+    var em = r.emitidas || []; html += em.length ? em.map(function (e) { return '<div class="acard"><div class="top1"><div><div class="ttl">' + esc(e.client) + '</div><div class="sub2">nº ' + esc(e.number) + ' · ' + esc(dmy(e.date)) + ' · ' + esc(e.quarter) + '</div></div><div class="amt">' + fmt(e.total) + ' €</div></div><div class="acts"><button class="abtn wr" data-act="ivoid" data-id="' + esc(e.id) + '" type="button">Anular</button></div></div>'; }).join('') : '<p class="empty">Aún no hay facturas emitidas de 2027.</p>';
     html += '<div class="sec"><span>Pagos de impuestos anotados</span></div>';
-    var pg = r.pagos || []; html += pg.length ? pg.map(function (e) { return '<div class="acard"><div class="top1"><div><div class="ttl">' + esc(e.tax) + ' ' + esc(e.quarter) + '</div><div class="sub2">' + esc(e.date) + (e.note ? ' · ' + esc(e.note) : '') + '</div></div><div class="amt">' + fmt(e.amount) + ' €</div></div></div>'; }).join('') : '<p class="empty">Aún no hay pagos anotados.</p>';
+    var pg = r.pagos || []; html += pg.length ? pg.map(function (e) { return '<div class="acard"><div class="top1"><div><div class="ttl">' + esc(e.tax) + ' ' + esc(e.quarter) + '</div><div class="sub2">' + esc(dmy(e.date)) + (e.note ? ' · ' + esc(e.note) : '') + '</div></div><div class="amt">' + fmt(e.amount) + ' €</div></div></div>'; }).join('') : '<p class="empty">Aún no hay pagos anotados.</p>';
     $('tab-imp').innerHTML = html;
-    wireImp();
+    drawCharts(); wireImp();
   }
+  /** «2027-05-14» -> «2027-T2» (trimestre natural de la fecha). */
+  function fiscalQuarter(iso) { var m = /^(\d{4})-(\d{2})/.exec(String(iso || '')); return m ? m[1] + '-T' + (Math.floor((Number(m[2]) - 1) / 3) + 1) : ''; }
   function msg(id, text, ok) { var m = $(id); m.textContent = text; m.className = 'msg ' + (ok ? 'good' : 'bad'); }
   /** Cierra un trimestre: pide confirmación; si el servidor dice que hay bloqueos, los enseña y ofrece «Cerrar igualmente». */
   function closeQuarter(q, force) {
@@ -424,10 +935,10 @@
     $('fixBody').innerHTML = '<p class="muted small" style="margin:0 0 8px">Esto está pendiente en el trimestre:</p><ul class="blk">' + bad.map(function (c) { return '<li><span>' + esc(c.label) + '</span><b>' + esc(c.n) + '</b>' + (c.blocks ? '<span class="pill inc">Bloquea</span>' : '<span class="pill pend">Aviso</span>') + '</li>'; }).join('') + '</ul>'
       + '<p class="muted small">Lo mejor es resolverlo y volver a intentarlo. Si aun así quieres cerrarlo, queda anotado que se cerró con avisos.</p>'
       + '<div class="acts"><button id="blkForce" class="abtn wr" type="button">Cerrar igualmente</button><button id="blkCancel" class="abtn link" type="button">Cancelar</button></div>';
-    $('fix').hidden = false; document.body.classList.add('modal'); $('fix').scrollTop = 0;
+    openModal();
     $('blkCancel').addEventListener('click', closeFix);
     $('blkForce').addEventListener('click', function () {
-      if (!window.confirm('Vas a cerrar ' + q + ' con ' + bad.filter(function (c) { return c.blocks; }).length + ' bloqueo(s) sin resolver. ¿Cerrarlo igualmente?')) return;
+      if (!window.confirm('Vas a cerrar ' + q + ' con ' + plural(bad.filter(function (c) { return c.blocks; }).length, 'bloqueo', 'bloqueos') + ' sin resolver. ¿Cerrarlo igualmente?')) return;
       closeFix(); closeQuarter(q, true);
     });
   }
@@ -438,7 +949,7 @@
       api({ action: 'adminTaxPaid', tax: $('pTax').value, quarter: $('pQ').value, amount: a, date: $('pDate').value, note: $('pNote').value.trim(), force: force === true }).then(function (res) {
         busy(false);
         if (res && res.duplicate) { if (window.confirm(res.message + '\n\n¿Anotarlo igualmente?')) sendPago(true); return; }
-        if (!res || !res.ok) { msg('pMsg', (res && res.error) || 'No se pudo anotar', false); return; }
+        if (!res || !res.ok) { msg('pMsg', srvErr(res, 'No se pudo anotar'), false); return; }
         reload('Pago anotado');
       });
     }
@@ -464,7 +975,7 @@
         else if (a === 'ivoid') {
           var e = (state.rep.emitidas || []).filter(function (x) { return String(x.id) === b.dataset.id; })[0]; if (!e) return;
           openReason({ title: 'Anular factura emitida', ok: 'Sí, anular la factura', ph: 'ej. emitida por error',
-            intro: '<p class="muted small" style="margin:0 0 8px"><b>' + esc(e.client) + '</b> · nº ' + esc(e.number) + ' · ' + esc(e.date) + ' · ' + fmt(e.total) + ' €</p><p class="muted small">La factura queda <b>anulada</b> y deja de contar en el IVA repercutido de ' + esc(e.quarter) + '. No se borra; queda anotada con tu motivo.</p>',
+            intro: '<p class="muted small" style="margin:0 0 8px"><b>' + esc(e.client) + '</b> · nº ' + esc(e.number) + ' · ' + esc(dmy(e.date)) + ' · ' + fmt(e.total) + ' €</p><p class="muted small">La factura queda <b>anulada</b> y deja de contar en el IVA repercutido de ' + esc(e.quarter) + '. No se borra; queda anotada con tu motivo.</p>',
             call: function (why) { return { action: 'adminIssuedVoid', id: e.id, reason: why }; }, after: function () { reload('Factura anulada.'); } });
         }
       });
@@ -477,7 +988,7 @@
         api({ action: 'adminIssuedAdd', data: data, files: filesArr, force: force === true }).then(function (res) {
           busy(false);
           if (res && res.duplicate) { if (window.confirm(res.message + '\n\n¿Registrarla igualmente?')) send(filesArr, true); return; }
-          if (!res || !res.ok) { msg('eMsg', (res && res.error) || 'No se pudo registrar', false); return; }
+          if (!res || !res.ok) { msg('eMsg', srvErr(res, 'No se pudo registrar'), false); return; }
           reload('Factura registrada: IVA ' + fmt(res.iva) + ' € en ' + res.quarter);
         });
       }
@@ -486,11 +997,15 @@
       var fr = new FileReader(); fr.onload = function () { send([{ name: f.name, mime: f.type, base64: String(fr.result).split(',')[1] }]); }; fr.readAsDataURL(f);
     });
     $('xGo').addEventListener('click', function () {
+      var from = $('xFrom').value, to = $('xTo').value;
+      if (from > to) { msg('xMsg', 'El trimestre «desde» (' + from + ') no puede ser posterior al «hasta» (' + to + ').', false); return; }
       busy(true, 'Creando la hoja…'); touch();
-      api({ action: 'adminExport', from: $('xFrom').value, to: $('xTo').value }).then(function (res) {
+      api({ action: 'adminExport', from: from, to: to }).then(function (res) {
         busy(false);
-        if (!res || !res.ok) { msg('xMsg', (res && res.error) || 'No se pudo exportar', false); return; }
-        $('xMsg').className = 'msg good'; $('xMsg').innerHTML = 'Hecho: ' + esc(res.recibidas) + ' recibidas y ' + esc(res.emitidas) + ' emitidas. <a target="_blank" rel="noopener" style="color:var(--brand-light)" href="' + esc(res.url) + '">Abrir la hoja</a>';
+        if (!res || !res.ok) { msg('xMsg', srvErr(res, 'No se pudo exportar'), false); return; }
+        /* Solo se enlaza a una hoja de Google: cualquier otra URL se ignora. */
+        var url = String(res.url || ''), okUrl = /^https:\/\/docs\.google\.com\//.test(url);
+        $('xMsg').className = 'msg good'; $('xMsg').innerHTML = 'Hecho: ' + esc(res.recibidas) + ' recibidas y ' + esc(res.emitidas) + ' emitidas. ' + (okUrl ? '<a target="_blank" rel="noopener" style="color:var(--brand-light)" href="' + esc(url) + '">Abrir la hoja</a>' : 'No se ha recibido el enlace de la hoja: búscala en la carpeta de Drive del equipo.');
       });
     });
   }
@@ -559,6 +1074,7 @@
       var inp = $('aiKey'), k = inp.value.trim();
       if (!k) { msg('aiKeyMsg', 'Pega la clave de la IA.', false); return; }
       if (!/^sk-ant-\S{12,}$/.test(k)) { msg('aiKeyMsg', 'La clave no parece válida: debe empezar por «sk-ant-» y no llevar espacios.', false); return; }
+      if (aiOf().hasKey && !window.confirm('Ya hay una clave de la IA guardada en el servidor. ¿Sustituirla por esta? La anterior dejará de usarse.')) { k = ''; return; }
       var body = { action: 'adminSetAiKey', key: k }; k = '';
       busy(true, 'Guardando la clave…'); touch();
       api(body).then(function (res) {
@@ -588,25 +1104,50 @@
       });
     });
   }
+  /** Resumen de una ejecución de copia+control (lo que devuelve adminControl en result, o rep.control). */
+  function controlSummary(res) {
+    var h = (res && res.health) || res || {}, miss = Array.isArray(h.missing) ? h.missing.length : (Number(h.missing) || 0);
+    var s = 'Copia: ' + ((res && res.backup) || '—') + ' · Archivos: ' + (h.found != null ? h.found : '—') + ' encontrados de ' + (h.expected != null ? h.expected : '—') + ' esperados' + (miss ? ' · ' + plural(miss, 'archivo falta', 'archivos faltan') : '');
+    if (res && res.alert) s += ' · Aviso: ' + res.alert;
+    return s;
+  }
   function renderMas() {
-    var r = state.rep, c = r.control || {}, team = r.team || [];
-    $('tab-mas').innerHTML = '<div class="sec"><span>Estado del sistema</span></div>'
+    var r = state.rep, c = r.control || {}, team = r.team || [], h = c.health || c;
+    var miss = Array.isArray(h.missing) ? h.missing.length : (Number(h.missing) || 0), known = !!(c.backup || c.at);
+    var good = known && miss === 0 && /^OK/.test(String(c.backup || ''));
+    var dot = known ? '<span class="dot ' + (good ? 'ok' : 'ko') + '" aria-hidden="true"></span>' : '';
+    var rows = h.rows != null ? h.rows : r.registroRows;
+    $('tab-mas').innerHTML = '<div class="sec"><span>' + dot + 'Estado del sistema</span><span class="pill ' + (known ? (good ? 'rev' : 'inc') : '') + '">' + (known ? (good ? 'Todo correcto' : 'Revisar') : 'Sin datos') + '</span></div>'
       + '<div class="acard"><div class="qrow"><span>Copia de seguridad</span><span class="n">' + esc(c.backup || '—') + '</span><span></span></div>'
       + '<div class="qrow"><span>Control de archivos</span><span class="n">' + esc(c.detail || '—') + '</span><span></span></div>'
-      + '<div class="qrow"><span>Gastos en el registro</span><span class="n">' + esc(r.registroRows) + '</span><span></span></div>'
-      + '<div class="qrow"><span>Último control</span><span class="n">' + esc(c.at || '—') + '</span><span></span></div></div>'
+      + '<div class="qrow"><span>Gastos en el registro</span><span class="n">' + esc(rows != null ? rows : '—') + '</span><span></span></div>'
+      + '<div class="qrow"><span>Justificantes esperados / encontrados</span><span class="n">' + esc(h.expected != null ? h.expected : '—') + '</span><span class="n">' + esc(h.found != null ? h.found : '—') + '</span></div>'
+      + '<div class="qrow"><span>Justificantes que faltan</span><span class="n' + (miss ? ' bad' : '') + '">' + esc(h.missing != null ? miss : '—') + '</span><span></span></div>'
+      + '<div class="qrow"><span>Último control</span><span class="n">' + esc(c.at ? dmy(c.at, true) : '—') + '</span><span></span></div>'
+      + '<div class="acts"><button id="ctlRun" class="abtn link" type="button">Ejecutar control ahora</button></div><div id="ctlMsg" class="msg' + (state.ctlMsg ? ' good' : '') + '">' + esc(state.ctlMsg) + '</div></div>'
       + autoHtml()
       + '<div id="aiBox">' + aiHtml() + '</div>'
       + '<div class="sec"><span>Avisos y copias por correo</span></div>'
-      + '<div class="acard"><p class="muted small" style="margin:0 0 8px"><b>Aviso de pendientes:</b> te llega los lunes si hay gastos por revisar, y cada 2 días si se acumulan 10 o más.<br><b>Copia por correo:</b> el día 1 de cada mes, con todos los datos en archivos que abre Excel. Guárdala en tu ordenador.</p>'
+      + '<div class="acard"><p class="muted small" style="margin:0 0 8px"><b>Aviso de pendientes:</b> te llega' + (r.reminderEmail ? ' a ' + esc(r.reminderEmail) : '') + ' los lunes si hay gastos por revisar, y cada 2 días si se acumulan 10 o más.<br><b>Copia por correo:</b> el día 1 de cada mes, con todos los datos en archivos que abre Excel. Guárdala en tu ordenador.</p>'
       + '<div class="acts"><button id="mDigest" class="abtn link" type="button">Enviarme ahora el aviso</button><button id="mBackup" class="abtn link" type="button">Enviarme ahora la copia</button></div><div id="mMsg" class="msg"></div></div>'
       + (team.length ? '<details class="more2"><summary>Correos del equipo (avisos de aprobado, incidencia y liquidado)</summary><div class="frm">'
         + '<p class="muted small" style="margin:0">Quien tenga correo recibe un aviso cuando apruebas o marcas una incidencia en sus gastos, y cuando se le liquida. Quien no lo tenga, no recibe nada. Los correos se guardan solo en el servidor, no en la web.</p>'
         + team.map(function (t) { return '<label class="tm">' + esc(t.name) + '<input type="text" inputmode="email" autocapitalize="off" data-tm="' + esc(t.name) + '" placeholder="correo (opcional)" value="' + esc(t.email) + '"></label>'; }).join('')
         + '<button id="tmSave" class="abtn go" type="button">Guardar correos</button><div id="tmMsg" class="msg"></div></div></details>' : '')
-      + '<p class="muted small">La clave de esta pantalla se guarda solo en este navegador mientras la sesión está abierta (o en el dispositivo, si marcaste «recordar»). La sesión se cierra tras 20 minutos sin usarla.</p>'
+      + v38Html()
+      + '<p class="muted small">La clave de esta pantalla se guarda solo en este navegador mientras la sesión está abierta (o en el dispositivo, si marcaste «recordar»). La sesión se cierra tras 20 minutos sin usarla; si marcaste «recordar», la clave se conserva para la próxima vez.</p>'
       + '<button id="refresh" class="btn" type="button">Actualizar datos</button>';
     $('refresh').addEventListener('click', function () { state.hist = null; reload('Datos actualizados'); });
+    wireV38();
+    $('ctlRun').addEventListener('click', function () {
+      busy(true, 'Haciendo la copia y el control…'); touch();
+      api({ action: 'adminControl' }).then(function (res) {
+        busy(false);
+        if (!res || !res.ok) { msg('ctlMsg', srvErr(res, 'No se pudo ejecutar el control'), false); return; }
+        state.ctlMsg = 'Control ejecutado ' + dmy(today()) + ' · ' + controlSummary(res.result || {});
+        reload('Control ejecutado');
+      });
+    });
     wireAuto(); wireAi();
     function mail(btn, action, label) {
       $(btn).addEventListener('click', function () {
@@ -621,7 +1162,81 @@
       api({ action: 'adminSetTeamEmails', emails: emails }).then(function (res) { busy(false); if (!res || !res.ok) { msg('tmMsg', srvErr(res, 'No se pudo guardar'), false); return; } state.rep.team = res.team; msg('tmMsg', 'Guardado: ' + res.n + ' persona(s) con correo.', true); });
     });
   }
-  function renderAll() { renderRev(); renderLiq(); renderImp(); renderMas(); if (state.tab === 'his') loadHist(); }
+  /* ---------- novedades del servidor v38 en «Más» (reconstruir hoja, segundo correo de la copia, origen de las listas, volcado) ---------- */
+  function v38Html() {
+    var r = state.rep, h = '<div class="sec"><span>Hoja y servidor</span></div><div class="acard">';
+    if (!v38()) return h + NO38 + '</div>';
+    return h + '<div class="qrow"><span>Listas de personas/eventos/conceptos</span><span class="n">' + (r.configSource === 'código' ? 'desde el código' : 'desde la pestaña Configuración de la hoja') + '</span><span></span></div>'
+      + '<div class="qrow"><span>Volcado al presupuesto</span><span class="n' + (r.syncPending ? ' bad' : '') + '">' + (r.syncPending ? 'Pendiente (≤5 min)' : 'Al día') + '</span><span></span></div>'
+      + '<div class="acts"><button id="rbSheets" class="abtn link" type="button">Reconstruir pestañas y activadores</button></div><div id="rbMsg" class="msg' + (state.rbMsg ? ' good' : '') + '">' + esc(state.rbMsg || '') + '</div>'
+      + '<div style="margin-top:14px;padding-top:10px;border-top:1px solid var(--line)"><label class="fl">Segundo correo para la copia mensual<input id="ccMail" type="text" inputmode="email" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="correo (opcional)" value="' + esc(r.backupCc || '') + '"></label>'
+      + '<p class="muted small" style="margin:6px 0 8px">La copia mensual se envía el día 1 a la cuenta del club; aquí puedes añadir un segundo destinatario (gestoría o correo personal).</p>'
+      + '<div class="acts" style="margin-top:0"><button id="ccSave" class="abtn go" type="button">Guardar</button></div><div id="ccMsg" class="msg"></div></div></div>';
+  }
+  function wireV38() {
+    var rb = $('rbSheets'), cc = $('ccSave'); if (!rb || !cc) return;
+    rb.addEventListener('click', function () {
+      if (!window.confirm('Se vuelven a crear las pestañas auxiliares y los activadores automáticos de la hoja. No se borra ningún dato ni ningún gasto. ¿Continuar?')) return;
+      busy(true, 'Reconstruyendo…'); touch();
+      api({ action: 'adminRebuildSheets' }).then(function (res) {
+        busy(false);
+        if (!res || !res.ok) { msg('rbMsg', srvErr(res, 'No se pudo reconstruir'), false); return; }
+        var done = Array.isArray(res.done) ? res.done.map(String) : [];
+        /* Se guarda en state: el refresco en segundo plano vuelve a dibujar la pestaña y el mensaje debe seguir ahí. */
+        state.rbMsg = 'Reconstruido ' + dmy(today()) + (done.length ? ' · ' + done.join(', ') : '') + (res.triggers != null ? ' · activadores: ' + String(res.triggers) : '');
+        msg('rbMsg', state.rbMsg, true);
+        refreshBg();
+      });
+    });
+    cc.addEventListener('click', function () {
+      var v = $('ccMail').value.trim();
+      if (v && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) { msg('ccMsg', 'Ese correo no parece válido.', false); return; }
+      busy(true, 'Guardando…'); touch();
+      api({ action: 'adminSetBackupCc', email: v }).then(function (res) {
+        busy(false);
+        if (!res || !res.ok) { msg('ccMsg', srvErr(res, 'No se pudo guardar'), false); return; }
+        state.rep.backupCc = res.backupCc || ''; $('ccMail').value = state.rep.backupCc;
+        msg('ccMsg', state.rep.backupCc ? 'Guardado: la copia mensual también se enviará a ' + state.rep.backupCc + '.' : 'Guardado: la copia mensual solo se envía a la cuenta del club.', true);
+      });
+    });
+  }
+  function renderAll() { state.frow = ''; renderRev(); if (!state.wide) renderLiq(); else $('tab-liq').innerHTML = '<p class="empty">En pantalla ancha, la liquidación está en la columna derecha de Revisar.</p>'; renderImp(); renderMas(); if (state.tab === 'his') loadHist(); }
+
+  /* ---------- teclado (solo escritorio) ---------- */
+  function isTyping(t) { return !!(t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || (t.tagName === 'INPUT' && ['checkbox', 'radio', 'button', 'file', 'range'].indexOf(t.type) < 0))); }
+  /** Lleva el foco al campo «Buscar» de los filtros de la pestaña actual (abre el bloque si estaba plegado). */
+  function focusSearch() {
+    var p = state.tab === 'his' ? 'hf' : (state.tab === 'rev' ? 'rf' : ''), q = p && $(p + 'Q'); if (!q) return;
+    var bx = $(p + 'Box'); if (bx && !bx.open) { bx.open = true; state.fopen[p] = true; }
+    q.focus(); try { q.select(); } catch (e) {}
+  }
+  document.addEventListener('keydown', function (e) {
+    if (!state.key || !state.rep || !$('fix').hidden) return; /* el cuadro de corrección tiene su propio manejador */
+    var vw = $('viewer');
+    if (!vw.hidden) {
+      if (e.key === 'Escape' || e.key === 'Esc') { e.preventDefault(); closeViewer(); return; }
+      if (state.viewer && !isTyping(e.target)) {
+        if (e.key === 'ArrowLeft') { e.preventDefault(); openViewer(state.viewer.id, state.viewer.k - 1); return; }
+        if (e.key === 'ArrowRight') { e.preventDefault(); openViewer(state.viewer.id, state.viewer.k + 1); return; }
+      }
+      return;
+    }
+    if (!state.wide || e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
+    var k = e.key, tgt = e.target, onCtl = !!(tgt && ['BUTTON', 'A', 'SUMMARY', 'TH', 'INPUT'].indexOf(tgt.tagName) >= 0); /* en un control, Espacio/Enter son suyos */
+    if (/^[1-5]$/.test(k)) { e.preventDefault(); selectTab(['rev', 'liq', 'his', 'imp', 'mas'][Number(k) - 1]); return; }
+    if (k === '/') { e.preventDefault(); focusSearch(); return; }
+    if (state.tab !== 'rev') return;
+    var rows = Array.prototype.slice.call(document.querySelectorAll('#rfList tr.trow')); if (!rows.length) return;
+    var idx = -1; rows.forEach(function (tr, i) { if (tr.dataset.id === state.frow) idx = i; });
+    if (k === 'ArrowDown' || k === 'ArrowUp') { if (onCtl && tgt.closest && !tgt.closest('#rfList')) return; e.preventDefault(); idx = k === 'ArrowDown' ? Math.min(rows.length - 1, idx + 1) : Math.max(0, idx - 1); setFocusRow(rows[idx], true); return; }
+    var tr = idx >= 0 ? rows[idx] : null; if (!tr) return;
+    var id = tr.dataset.id;
+    if (k === 'a' || k === 'A') { e.preventDefault(); review([id], 'Revisado', ''); }
+    else if (k === 'i' || k === 'I') { e.preventDefault(); var bi = tr.querySelector('[data-act="inc"]'); if (bi) bi.click(); }
+    else if (k === 'c' || k === 'C') { e.preventDefault(); var it = findItem(id); if (it) openFix(it); }
+    else if ((k === ' ' || k === 'Spacebar') && !onCtl) { e.preventDefault(); var ck = tr.querySelector('.rck'); if (ck) { ck.checked = !ck.checked; toggleSel(id, ck.checked); } }
+    else if (k === 'Enter' && !onCtl) { if (tr.querySelector('.th[data-th]')) { e.preventDefault(); openViewer(id, 0); } }
+  });
 
   /* ---------- servidor simulado (?mock=1) ---------- */
   var mock = null;
@@ -634,13 +1249,13 @@
       return Object.assign({ id: id, person: person, date: date, event: ev, eventId: e ? e.id : '', concept: concept, supplier: supplier, docType: 'Ticket / factura simplificada', docNumber: '', amount: amount, net: amount, status: status, review: review, reviewNote: '', files: '', nif: '', ivaRate: '21', inClub: 'No', irpfRate: 0, notes: '', paidOn: '', voidNote: '', origin: 'App' }, extra || {});
     }
     if (!mock) mock = { seq: 0, team: {}, rows: [
-      R('A1', 'Alberto Barroso', '2026-11-11', ME, 'Hotel/Apartamentos', 'Hotel Sol', 186.16, 'Pendiente', '', { docType: 'Factura completa', docNumber: 'F-123', nif: 'B19790278', inClub: 'Sí', files: 'https://drive.google.com/file/d/x/view' }),
-      R('A2', 'Luis Pérez', '2026-11-18', LT, 'Comida', 'Bar Pepe', 42.5, 'Pendiente', ''),
+      R('A1', 'Alberto Barroso', '2026-11-11', ME, 'Hotel/Apartamentos', 'Hotel Sol', 186.16, 'Pendiente', '', { docType: 'Factura completa', docNumber: 'F-123', nif: 'B19790278', inClub: 'Sí', files: 'https://drive.google.com/file/d/1DemoHotelSol0001/view' }),
+      R('A2', 'Luis Pérez', '2026-11-18', LT, 'Comida', 'Bar Pepe', 42.5, 'Pendiente', '', { files: 'https://drive.google.com/file/d/1DemoBarPepe0001/view\nhttps://drive.google.com/file/d/1DemoBarPepe0002/view' }),
       R('A3', 'Alberto Barroso', '2026-11-20', LT, 'Diésel', 'Repsol', 58.3, 'Pendiente', ''),
-      R('A4', 'Luis Pérez', '2026-11-25', ME, 'Material/Recambios', 'Bike Center', 312.9, 'Pendiente', '', { docType: 'Factura completa', docNumber: 'B-77', nif: 'B19790278', inClub: 'Sí' }),
+      R('A4', 'Luis Pérez', '2026-11-25', ME, 'Material/Recambios', 'Bike Center', 312.9, 'Pendiente', '', { docType: 'Factura completa', docNumber: 'B-77', nif: 'B19790278', inClub: 'Sí', files: 'https://drive.google.com/file/d/1DemoBikeCenter01/view' }),
       R('B1', 'Alberto Barroso', '2026-11-05', LT, 'Diésel', 'Repsol', 14, 'Pendiente', 'Revisado'),
       R('B2', 'Alberto Barroso', '2026-11-06', LT, 'Peajes/Parking', 'Parking Centro', 6.2, 'Pendiente', 'Revisado', { reviewNote: '2026-11-06 · Auto' }),
-      R('I1', 'Alberto Barroso', '2026-11-15', ME, 'Material/Recambios', 'Decathlon', 89.9, 'Pendiente', 'Incidencia', { reviewNote: '2026-11-26 · falta el NIF' }),
+      R('I1', 'Alberto Barroso', '2026-11-15', ME, 'Material/Recambios', 'Decathlon', 89.9, 'Pendiente', 'Incidencia', { reviewNote: '2026-11-26 · falta el NIF', files: 'https://drive.google.com/file/d/1DemoDecathlon001/view' }),
       R('L1', 'Alberto Barroso', '2026-11-03', LT, 'Peajes/Parking', 'Autopista AP-7', 9.8, 'Liquidado', 'Revisado', { paidOn: '2026-11-20' }),
       R('L2', 'Luis Pérez', '2026-11-04', ME, 'Comida', 'Restaurante Mar', 27.5, 'Liquidado', 'Revisado', { paidOn: '2026-11-20' }),
       R('V1', 'Luis Pérez', '2026-11-06', ME, 'Comida', 'Restaurante Mar', 27.5, 'Anulado', 'Revisado', { voidNote: '2026-11-07 · duplicado' }),
@@ -669,15 +1284,29 @@
         { quarter: '2027-T2', ivaRep: isum('2027-T2', 'iva'), ivaSop: 120, irpf: 40, ivaPaid: 0, irpfPaid: 0, facturasEmitidas: emi.filter(function (e) { return e.quarter === '2027-T2'; }).length, carryIn: 334.27, carryOut: 334.27, ivaToPay: 0, ivaPending: 0, irpfPending: 40 },
         { quarter: '2027-T3', ivaRep: 50, ivaSop: 10, irpf: 0, ivaPaid: 0, irpfPaid: 0, facturasEmitidas: 1, carryIn: 334.27, carryOut: 294.27, ivaToPay: 0, ivaPending: 0, irpfPending: 0 }];
       imp.forEach(function (x) { var c = mock.closed[x.quarter]; if (c) { x.closed = c.at; x.late = (QV[x.quarter] || { late: { ivaRep: 0, ivaSop: 0, irpf: 0 } }).late; } });
-      return ok({ porRevisar: rows.filter(function (i) { return !i.review && i.status !== 'Anulado'; }).map(function (i) { return Object.assign({}, i); }), meta: META,
+      /* v38: gasto por partida (byEvent) coherente con la hoja de presupuesto simulada. */
+      var part = function (ev) { var k = String(ev).split(' · ')[0].toUpperCase(); return /GENERALES/.test(k) ? 'IMPROVISTOS' : k; }, be = {};
+      rows.filter(function (i) { return i.status !== 'Anulado'; }).forEach(function (i) { var k = part(i.event), o = be[k] = be[k] || { partida: k, total: 0, count: 0, byConcept: {}, quarter: '2026-T4' }; o.total = r2(o.total + i.amount); o.count++; o.byConcept[i.concept] = r2((o.byConcept[i.concept] || 0) + i.amount); });
+      be['S. ALBERTO BARROSO'] = { partida: 'S. Alberto Barroso', total: 3000, count: 3, byConcept: { 'Honorarios profesionales': 3000 }, quarter: '2026-T4' };
+      be['LICENCIAS'] = { partida: 'Licencias', total: 385, count: 1, byConcept: { 'Licencias/Federación': 385 }, quarter: '2026-T4' };
+      be['SOCIAL MEDIA'] = { partida: 'Social media', total: 790, count: 2, byConcept: { 'Social media': 790 }, quarter: '2026-T4' };
+      var bud = [['LEYENDA DE TARTESSOS', 3250], ['ANDALUCÍA BIKE RACE', 4750], ['MEDITERRANEAN EPIC', 2800], ['THE TRAKA', 3150], ['SWISS EPIC', 9600], ['IMPROVISTOS', 2000], ['LICENCIAS', 400], ['SOCIAL MEDIA', 750], ['S. ALBERTO BARROSO', 12000]];
+      var pres = { ok: true, items: bud.map(function (b) { return { partida: b[0], previsto: b[1], real: be[b[0]] ? be[b[0]].total : 0, dates: '', closing: '' }; }), totalPrevisto: bud.reduce(function (a, b) { return a + b[1]; }, 0) };
+      /* demo: window.__mockOld = true simula el servidor antiguo (sin version ni novedades v38); window.__mockSync = true, volcado pendiente. El refresco con fresh:true tarda 600 ms, como una red real. */
+      var old = !!window.__mockOld || /[?&]old=1/.test(location.search), syncP = !!window.__mockSync || /[?&]sync=1/.test(location.search); /* también ?mock=1&old=1 y ?mock=1&sync=1 */
+      var rep38 = old ? {} : { version: 38, reminderEmail: 'tesoreria@ejemplo.es', backupCc: mock.backupCc || '', syncPending: syncP, configSource: 'hoja', presupuesto: pres };
+      var wrap = function (o) { return b.fresh ? new Promise(function (res) { setTimeout(function () { res(Object.assign({ ok: true }, o)); }, 600); }) : ok(o); };
+      return wrap(Object.assign(rep38, { generated: stamp(), cached: !b.fresh,
+        byEvent: Object.keys(be).map(function (k) { return be[k]; }),
+        porRevisar: rows.filter(function (i) { return !i.review && i.status !== 'Anulado'; }).map(function (i) { return Object.assign({}, i); }), meta: META,
         team: ['José María Sánchez', 'Alberto Barroso', 'Luis Pérez Martínez', 'Diego del Valle'].map(function (n) { return { name: n, email: mock.team[n] || '' }; }),
-        pending: Object.keys(pend).map(function (k) { return pend[k]; }), registroRows: rows.length, control: { backup: 'OK', detail: 'Todo correcto', at: '27/11/2026 3:50' },
+        pending: Object.keys(pend).map(function (k) { return pend[k]; }), registroRows: rows.length, control: Object.assign({ backup: 'OK', detail: 'Todo correcto', at: '2026-11-27 03:50', health: { rows: rows.length, expected: 1, found: 1, missing: [] } }, mock.control || {}),
         warnings: ['Hay 4 gastos con más de 7 días sin revisar.', 'El saldo de IVA a favor de 2026 sigue como provisional.'],
         nextDeadline: { date: dls, title: 'IVA e IRPF del 4T de 2026', days: 12 },
         autoApprove: Object.assign({}, mock.auto, { concepts: mock.auto.concepts.slice() }),
         ai: Object.assign({}, mock.ai, typeof window.__mockAiUsed === 'number' ? { usedToday: window.__mockAiUsed } : {}), /* demo: window.__mockAiUsed = N simula N lecturas hoy */
         ivaCarry: mock.carry ? Object.assign({}, mock.carry) : null,
-        impuestos: imp, impuestos2026T4: { ivaSop: 261.89, irpf: 0 }, emitidas: emi.map(function (e) { return Object.assign({}, e); }), pagos: [] });
+        impuestos: imp, impuestos2026T4: { ivaSop: 261.89, irpf: 0 }, emitidas: emi.map(function (e) { return Object.assign({}, e); }), pagos: [] }));
     }
     if (b.action === 'adminHistory') return ok({ total: rows.length, items: rows.slice().sort(function (a, c) { return a.date < c.date ? 1 : -1; }).map(function (i) { return Object.assign({}, i); }) });
     if (b.action === 'adminReview') {
@@ -767,7 +1396,26 @@
       var iva = Math.round(b.data.base * 21) / 100; mock.emitidas.push({ id: 'E' + (3 + mock.seq++), date: b.data.date, number: b.data.number, client: b.data.client, base: b.data.base, iva: iva, total: b.data.base + iva, quarter: '2027-T1' });
       return ok({ iva: iva, quarter: '2027-T1' });
     }
-    if (b.action === 'adminExport') return ok({ url: '#', recibidas: 2, emitidas: 0 });
+    if (b.action === 'adminExport') return ok({ url: '#', recibidas: 2, emitidas: 0 }); /* '#' no es una hoja de Google: la demo enseña el texto sin enlace */
+    /* Servidor antiguo simulado: las acciones nuevas no existen y responderían «Clave incorrecta» (por eso la pantalla no debe llamarlas sin version ≥ 38). */
+    if ((window.__mockOld || /[?&]old=1/.test(location.search)) && ['adminThumb', 'adminRebuildSheets', 'adminSetBackupCc'].indexOf(b.action) >= 0) return bad('Clave incorrecta');
+    if (b.action === 'adminThumb') {
+      if (!/^https:\/\/drive\.google\.com\//.test(String(b.url || ''))) return bad('URL no válida');
+      if (/Decathlon/.test(String(b.url))) return new Promise(function (res) { setTimeout(function () { res({ ok: false, error: 'No se pudo generar la miniatura' }); }, 300); }); /* demo: un archivo sin vista previa */
+      var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="420" viewBox="0 0 320 420"><rect width="320" height="420" fill="#f2efe6"/><rect x="24" y="24" width="272" height="372" fill="#fff" stroke="#c9c4b4"/><text x="160" y="220" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="26" fill="#333">Justificante</text><text x="160" y="250" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="12" fill="#888">' + String(b.url).replace(/[^A-Za-z0-9]/g, '').slice(-12) + '</text></svg>';
+      return new Promise(function (res) { setTimeout(function () { res({ ok: true, data: 'data:image/svg+xml;base64,' + btoa(svg), name: 'justificante-' + String(b.url).replace(/[^A-Za-z0-9]/g, '').slice(-6) + '.svg' }); }, 400); });
+    }
+    if (b.action === 'adminRebuildSheets') return ok({ done: ['Registro', 'Presupuesto', 'Configuración', 'Cambios', 'Impuestos'], triggers: 4, config: 'hoja' });
+    if (b.action === 'adminSetBackupCc') {
+      var em2 = String(b.email || '').trim();
+      if (em2 && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(em2)) return bad('Correo no válido');
+      mock.backupCc = em2; return ok({ backupCc: em2 });
+    }
+    if (b.action === 'adminControl') {
+      var hc = { rows: rows.length, expected: 1, found: 1, missing: [] };
+      mock.control = { backup: 'OK', detail: 'Todo correcto', at: stamp(), health: hc };
+      return ok({ result: { backup: 'OK (copia ' + stamp() + ')', health: hc, alert: '' } });
+    }
     return ok({});
   }
 
