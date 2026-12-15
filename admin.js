@@ -674,7 +674,7 @@
     var r = bjRead(it), did = driveId(it.url), cached = did ? thGet(did) : '';
     var th = it.url ? '<a class="th tha bjth" href="' + esc(it.url) + '" target="_blank" rel="noopener" aria-label="Abrir el documento en Drive"' + (did && v38() && cached !== 'fail' ? ' data-th="' + esc(did) + '" data-url="' + esc(it.url) + '"' : '') + '>' + (cached && cached !== 'fail' ? '<img alt="" src="' + esc(cached) + '">' : ICO_DOC) + '</a>' : '';
     var line2 = [r.tipoDocumento, r.numeroDocumento ? 'nº ' + r.numeroDocumento : '', r.nifEmisor ? 'NIF ' + r.nifEmisor : '', r.concepto].filter(Boolean).map(esc).join(' · ');
-    var src = it.origin === 'Correo' ? 'Correo de ' + esc(it.from || '¿?') + (it.subject ? ' · «' + esc(it.subject) + '»' : '') : 'Subido desde administración';
+    var src = /^Correo/.test(it.origin || '') ? (/automático/.test(it.origin) ? 'Encontrada en el correo de ' : 'Correo de ') + esc(it.from || '¿?') + (it.subject ? ' · «' + esc(it.subject) + '»' : '') : 'Subido desde administración';
     var flags = (it.flags || []).map(function (f) { return '<li class="bjf ' + esc(f.k) + '">' + esc(f.t) + '</li>'; }).join('');
     var hasBad = (it.flags || []).some(function (f) { return f.k === 'bad'; });
     return '<div class="card bjc' + (hasBad ? ' bjbad' : '') + '" data-bj="' + esc(it.id) + '"><div class="bjtop">' + th + '<div class="bjtx">'
@@ -682,7 +682,7 @@
       + '<div class="muted small" style="margin:2px 0">' + (r.fecha || r.fechaLeida ? esc(dmy(r.fecha || r.fechaLeida)) + (line2 ? ' · ' : '') : '') + line2 + '</div>'
       + '<div class="muted small" style="margin:2px 0">' + src + ' · llegó ' + esc(dmy(it.arrived, true)) + '</div></div></div>'
       + (flags ? '<ul class="bjfl">' + flags + '</ul>' : '')
-      + '<div class="acts"><button class="abtn go" data-bjact="reg" type="button">Registrar gasto</button><button class="abtn link" data-bjact="dis" type="button">Descartar</button>'
+      + '<div class="acts"><button class="abtn go" data-bjact="reg" type="button">Registrar gasto</button>' + (it.guess && it.guess !== 'equipo' ? '<button class="abtn link" data-bjact="nop" type="button">No es del equipo</button>' : '') + '<button class="abtn link" data-bjact="dis" type="button">Descartar</button>'
       + '<details class="bjmore"><summary class="abtn link">Más</summary><div class="bjmenu">'
       + '<button class="abtn link" data-bjact="x26" type="button">Lo paso al Excel 2026</button><button class="abtn link" data-bjact="emi" type="button">Es una factura emitida</button>'
       + (!it.read ? '' : '<button class="abtn link" data-bjact="read" type="button">Volver a leer con la IA</button>')
@@ -694,21 +694,26 @@
     var undo = it.status !== 'Registrado' && it.status !== 'Sin adjunto';
     return '<li class="bjd"><span class="pill ' + (BJ_ST[it.status] || '') + '">' + esc(it.status) + '</span> <b>' + esc(bjTitle(it)) + '</b>'
       + (it.read && it.read.total != null ? ' · ' + fmt(it.read.total) + ' €' : '') + (it.expense ? ' · gasto ' + esc(it.expense) : '')
-      + '<div class="muted small" style="margin:2px 0">' + (it.origin === 'Correo' ? esc(it.from || '') + (it.subject ? ' · «' + esc(it.subject) + '»' : '') : 'Subido') + (it.note ? ' · ' + esc(it.note) : '') + (it.resolved ? ' · ' + esc(dmy(it.resolved, true)) : '') + '</div>'
+      + '<div class="muted small" style="margin:2px 0">' + (/^Correo/.test(it.origin || '') ? esc(it.from || '') + (it.subject ? ' · «' + esc(it.subject) + '»' : '') : 'Subido') + (it.note ? ' · ' + esc(it.note) : '') + (it.resolved ? ' · ' + esc(dmy(it.resolved, true)) : '') + '</div>'
       + '<div class="acts" style="margin-top:4px">' + (it.mailUrl ? '<a class="abtn link xs" href="' + esc(it.mailUrl) + '" target="_blank" rel="noopener">Ver el correo</a>' : '') + (it.url ? '<a class="abtn link xs" href="' + esc(it.url) + '" target="_blank" rel="noopener">Abrir en Drive</a>' : '')
       + (undo ? '<button class="abtn link xs" data-bjundo="' + esc(it.id) + '" type="button">Devolver a pendientes</button>' : '') + '</div></li>';
   }
   function renderBj() {
     var el = $('tab-bj'); if (!el) return;
     if (!v40()) { el.innerHTML = ''; return; }
-    if (!state.bj) { el.innerHTML = '<p class="empty">Cargando la bandeja…</p>'; return; }
+    if (!state.bj) { el.innerHTML = '<p class="empty">Cargando la bandeja…</p>'; if (!state.bjLoading) { state.bjLoading = true; loadBj(true).then(function () { state.bjLoading = false; }, function () { state.bjLoading = false; }); } return; }
     var b = state.bj, c = b.cfg || {}, ai = state.rep.ai || {};
     var h = '<div class="card bjhead"><h2 style="margin:0 0 4px">Bandeja de documentos</h2>'
-      + '<p class="muted small">Llegan aquí los PDF y fotos de los correos con la etiqueta <b>«' + esc(c.label || '') + '»</b> de Gmail y lo que subas desde aquí. La IA los lee y avisa de lo importante; tú decides si se registran como gasto. No se borra nada.</p>'
+      + '<p class="muted small">Llegan aquí los PDF y fotos de los correos con la etiqueta <b>«' + esc(c.label || '') + '»</b> de Gmail' + (c.auto ? ', las facturas que encuentra solas en todo tu correo (desde el ' + esc(dmy(c.autoFrom)) + ')' : '') + ' y lo que subas desde aquí. La IA los lee y avisa de lo importante; tú decides si se registran como gasto. No se borra nada.</p>'
       + '<p class="muted small" style="margin:0 0 8px">Lectura automática del correo (cada hora): <b>' + (c.on ? 'activada' : 'apagada') + '</b>' + (c.last ? ' · última revisión ' + esc(dmy(c.last, true)) : '') + (ai.enabled ? '' : ' · <span class="aiwarn" style="color:var(--warn)">la lectura con IA está apagada: los documentos entran sin leer</span>') + '</p>'
       + '<div class="acts"><button id="bjScan" class="abtn go" type="button">Revisar el correo ahora</button><label class="abtn link bjup">Subir documentos<input id="bjFile" type="file" accept="application/pdf,image/jpeg,image/png" multiple hidden></label>'
-      + '<button id="bjAuto" class="abtn link" type="button">' + (c.on ? 'Apagar la lectura automática' : 'Activar la lectura automática') + '</button></div><div id="bjMsg" class="msg"></div></div>';
-    h += b.pending.length ? '<h3 class="bjsec">Pendientes (' + b.pending.length + ')</h3>' + b.pending.map(bjCard).join('') : '<p class="empty">No hay documentos pendientes.</p>';
+      + '<button id="bjAuto" class="abtn link" type="button">' + (c.on ? 'Apagar la lectura automática' : 'Activar la lectura automática') + '</button>'
+      + '<button id="bjFind" class="abtn link" type="button">' + (c.auto ? 'Dejar de buscar facturas en todo el correo' : 'Buscar facturas solas en todo el correo') + '</button></div><div id="bjMsg" class="msg"></div></div>';
+    var isPers = function (x) { return x.guess === 'personal' || x.guess === 'nofactura'; }, team = b.pending.filter(function (x) { return !isPers(x); }), pers = b.pending.filter(isPers);
+    h += team.length ? '<h3 class="bjsec">Pendientes (' + team.length + ')</h3>' + team.map(bjCard).join('') : '<p class="empty">No hay documentos pendientes' + (pers.length ? ' del equipo' : '') + '.</p>';
+    if (pers.length) h += '<details class="card bjpers"' + (state.bjPersOpen ? ' open' : '') + '><summary><b>Posibles facturas personales (' + pers.length + ')</b> <span class="muted small">no van a nombre del club o no parecen facturas</span></summary>'
+      + '<p class="muted small" style="margin:8px 0">Las ha encontrado la búsqueda automática y no están a nombre del club (o no parecen facturas). Si alguna es del equipo, regístrala; si no, descártala.</p>'
+      + '<div class="acts" style="margin-bottom:8px"><button id="bjPersAll" class="abtn link" type="button">Descartar todas</button></div>' + pers.map(bjCard).join('') + '</details>';
     if (b.done.length) h += '<details class="card bjdone"' + (state.bjDoneOpen ? ' open' : '') + '><summary><b>Resueltos recientes (' + b.done.length + ')</b></summary><ul class="bjdl">' + b.done.map(bjDone).join('') + '</ul></details>';
     el.innerHTML = h;
     thObserve(el);
@@ -723,6 +728,21 @@
       });
     });
     var dd = el.querySelector('.bjdone'); if (dd) dd.addEventListener('toggle', function () { state.bjDoneOpen = dd.open; });
+    var dp = el.querySelector('.bjpers'); if (dp) dp.addEventListener('toggle', function () { state.bjPersOpen = dp.open; });
+    $('bjFind').addEventListener('click', function () {
+      busy(true, 'Guardando…'); touch();
+      api({ action: 'adminInboxConfig', auto: !c.auto }).then(function (res) {
+        busy(false);
+        if (!res || !res.ok) { msg('bjMsg', srvErr(res, 'No se pudo cambiar'), false); return; }
+        b.cfg = res.cfg; renderBj(); toast(res.cfg.auto ? 'Buscaré facturas en todo el correo desde el ' + dmy(res.cfg.autoFrom) + '. Pulsa «Revisar el correo ahora» para empezar.' : 'Búsqueda en todo el correo apagada: solo se lee la etiqueta.');
+      });
+    });
+    var pa = $('bjPersAll'); if (pa) pa.addEventListener('click', function () {
+      if (!confirm('¿Descartar las ' + pers.length + ' posibles facturas personales? Quedan en «Resueltos» y se pueden devolver.')) return;
+      busy(true, 'Descartando…'); touch();
+      pers.reduce(function (pr, it) { return pr.then(function () { return api({ action: 'adminInboxResolve', id: it.id, status: 'Descartado', note: 'No es del equipo (personal)' }); }); }, Promise.resolve())
+        .then(function () { busy(false); bjAfter('Descartadas como personales.'); });
+    });
     Array.prototype.forEach.call(el.querySelectorAll('[data-bjundo]'), function (bt) { bt.addEventListener('click', function () { bjResolve(bt.dataset.bjundo, 'Pendiente', '', 'Devuelto a pendientes.'); }); });
     Array.prototype.forEach.call(el.querySelectorAll('.bjc'), function (card) {
       var id = card.dataset.bj, it = b.pending.filter(function (x) { return x.id === id; })[0];
@@ -734,6 +754,7 @@
             intro: '<p class="muted small" style="margin:0 0 8px"><b>' + esc(bjTitle(it)) + '</b></p><p class="muted small">Sale de pendientes y queda en «Resueltos» con tu motivo (puedes devolverlo). El archivo sigue en Drive.</p>',
             call: function (why) { return { action: 'adminInboxResolve', id: id, status: 'Descartado', note: why }; },
             after: function () { bjAfter('Documento descartado.'); } });
+          else if (a === 'nop') bjResolve(id, 'Descartado', 'No es del equipo (personal)', 'Descartada: no es del equipo.');
           else if (a === 'x26') bjResolve(id, 'Excel 2026', 'Pasa al Excel IVA 2026', 'Marcado para el Excel IVA 2026: apúntalo allí.');
           else if (a === 'emi') bjResolve(id, 'Factura emitida', 'Factura emitida por el club', 'Marcado como factura emitida: si falta, regístrala en Impuestos.');
           else if (a === 'read') { busy(true, 'Leyendo con la IA…'); api({ action: 'adminInboxRead', id: id }).then(function (res) { busy(false); if (!res || !res.ok) { toast(srvErr(res, 'No se pudo leer')); return; } bjAfter('Documento leído.'); }); }
@@ -1523,10 +1544,10 @@
         { key: 'noTermina', label: 'El trimestre aún no ha terminado', n: 1, blocks: false }];
     }
     if (/^adminInbox/.test(b.action)) {
-      if (!mock.bj) mock.bj = { cfg: { label: 'Facturas SCOTT-ISB', on: false, last: '2026-12-15 09:00' }, items: [
+      if (!mock.bj) mock.bj = { cfg: { label: 'Facturas SCOTT-ISB', on: false, last: '2026-12-15 09:00', auto: true, autoFrom: '2026-11-15' }, items: [
         { id: 'B1', arrived: '2026-12-15 08:12', origin: 'Correo', from: 'Hotel Sol <facturas@hotelsol.es>', subject: 'Su factura F-900', url: 'https://drive.google.com/file/d/1DemoHotelSol0001/view', status: 'Pendiente', mailUrl: 'https://mail.google.com/mail/u/0/#all/demo1',
           read: { legible: true, tipoDocumento: 'Factura completa', proveedor: 'Hotel Sol SL', nifEmisor: 'B19790278', numeroDocumento: 'F-900', fecha: '2027-01-21', total: 242, moneda: 'EUR', iva: [{ tipo: 10, base: 220, cuota: 22 }], aNombreDelClub: true, concepto: 'Hotel/Apartamentos', notas: '2 habitaciones, 1 noche', dudas: [] }, flags: [] },
-        { id: 'B2', arrived: '2026-12-14 19:40', origin: 'Correo', from: 'Anthropic <invoice@stripe.com>', subject: 'Your receipt', url: 'https://drive.google.com/file/d/1DemoAnthropic01/view', status: 'Pendiente', mailUrl: 'https://mail.google.com/mail/u/0/#all/demo2',
+        { id: 'B2', arrived: '2026-12-14 19:40', origin: 'Correo (automático)', guess: 'personal', from: 'Anthropic <invoice@stripe.com>', subject: 'Your receipt', url: 'https://drive.google.com/file/d/1DemoAnthropic01/view', status: 'Pendiente', mailUrl: 'https://mail.google.com/mail/u/0/#all/demo2',
           read: { legible: true, tipoDocumento: 'Factura completa', proveedor: 'Anthropic Ireland Ltd', nifEmisor: 'IE3668997OH', numeroDocumento: '2611-0042', fecha: '2026-11-30', total: 21.78, moneda: 'EUR', iva: [{ tipo: 21, base: 18, cuota: 3.78 }], aNombreDelClub: false, concepto: 'Social media', notas: '', dudas: [] },
           flags: [{ k: 'warn', t: 'Fecha de 2026: va al Excel IVA 2026, no a la plataforma 2027' }, { k: 'warn', t: 'Emisor extranjero: IVA no deducible (el total es gasto)' }, { k: 'warn', t: 'No está a nombre del club: su IVA no es deducible' }] },
         { id: 'B3', arrived: '2026-12-14 11:02', origin: 'Subida', from: 'Administración', subject: '', url: 'https://drive.google.com/file/d/1DemoBikeCenter01/view', status: 'Pendiente', mailUrl: '',
@@ -1542,7 +1563,7 @@
           read: { legible: true, tipoDocumento: 'Factura completa', proveedor: 'Repsol Comercial', nifEmisor: 'A80298839', numeroDocumento: 'R-55', fecha: '2027-01-20', total: 70.5, moneda: 'EUR', iva: [{ tipo: 21, base: 58.26, cuota: 12.24 }], aNombreDelClub: true, concepto: 'Diésel', notas: '', dudas: [] }, flags: [] });
         return new Promise(function (res) { setTimeout(function () { res({ ok: true, added: 1, repeated: 0, more: false }); }, 700); }); }
       if (b.action === 'adminInboxUpload') { (b.files || []).forEach(function (f) { BJ.items.unshift({ id: 'B' + (++mock.seq + 100), arrived: stamp(), origin: 'Subida', from: 'Administración', subject: '', name: f.name, url: '', status: 'Pendiente', read: null, flags: [{ k: 'info', t: 'Sin lectura automática: (demo)' }] }); }); return ok({ files: (b.files || []).map(function (f) { return { name: f.name, repeated: false }; }) }); }
-      if (b.action === 'adminInboxConfig') { if (b.on != null) BJ.cfg.on = !!b.on; return ok({ cfg: BJ.cfg }); }
+      if (b.action === 'adminInboxConfig') { if (b.on != null) BJ.cfg.on = !!b.on; if (b.auto != null) BJ.cfg.auto = !!b.auto; return ok({ cfg: BJ.cfg }); }
       if (b.action === 'adminInboxRead') { var rd = bj(b.id); rd.read = { legible: true, tipoDocumento: 'Factura completa', proveedor: 'C.D. Probikes Morón', nifEmisor: 'G04981965', numeroDocumento: '0001-000039', fecha: '2027-01-10', total: 1210, moneda: 'EUR', iva: [{ tipo: 21, base: 1000, cuota: 210 }], aNombreDelClub: false, concepto: '', notas: '', dudas: [] }; rd.flags = [{ k: 'bad', t: 'La ha emitido el club: es una factura EMITIDA, no un gasto' }]; return ok({ read: rd.read }); }
       if (b.action === 'adminInboxResolve') { var rs = bj(b.id); if (!rs) return bad('Documento no encontrado'); if (b.status === 'Descartado' && !b.note) return bad('Escribe el motivo'); rs.status = b.status; rs.note = b.note || rs.note; rs.resolved = b.status === 'Pendiente' ? '' : stamp(); return ok({ id: rs.id, status: rs.status }); }
       if (b.action === 'adminInboxRegister') { var rg = bj(b.id); if (!rg || rg.status !== 'Pendiente') return bad('Este documento ya está resuelto'); var d = b.data || {};
