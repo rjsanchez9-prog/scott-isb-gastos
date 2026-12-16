@@ -78,7 +78,8 @@ main.contenido > div[id^="tab-"] { max-width: none; margin: 0; }
 .btn.medio .ico { width: 18px; height: 18px; }
 .btn.blanco { background: #fff; color: var(--text); border-color: var(--line); }
 .btn.blanco:hover { background: var(--bg); }
-.kpis-inicio { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.kpis-inicio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+@media (min-width: 1700px) { .kpis-inicio { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 .kpi-tarjeta { display: flex; align-items: center; gap: 12px; background: #fff; border-radius: 14px; padding: 12px 16px; box-shadow: var(--sombra); text-decoration: none; color: inherit; border: 0; border-left: 5px solid var(--c, var(--muted)); transition: transform .1s, box-shadow .1s; font: inherit; text-align: left; cursor: pointer; min-height: 84px; }
 .kpi-tarjeta:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(30, 50, 53, .12); }
 .kpi-tarjeta .icono-circulo { background: color-mix(in srgb, var(--c, var(--muted)) 14%, white); color: var(--c, var(--muted)); }
@@ -184,3 +185,23 @@ main.contenido > div[id^="tab-"] { max-width: none; margin: 0; }
   main.contenido { padding: 0; max-width: none; }
   .tarjeta { box-shadow: none; border: 1px solid #ddd; }
 }
+
+/* v47.1: en el panel el menú lateral ocupa 232 px, así que «Revisar» se queda sin sitio antes que en la versión clásica.
+   Hasta 1631 px de ventana: tabla + columna de liquidación; las cifras y el gráfico de la izquierda pasan debajo. */
+@media (min-width: 1100px) and (max-width: 1631px) {
+  body.panel .revgrid { grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; }
+  body.panel #revLeft { grid-column: 1 / -1; order: 3; }
+  body.panel #revMain { order: 1; }
+  body.panel #revRight { order: 2; }
+  body.panel .gt .tdev, body.panel .gt .tddoc { display: none; }
+  body.panel .gt .xtra { display: block; }
+  body.panel .gt .tdact { white-space: normal; min-width: 170px; }
+  body.panel .gt .tdact .abtn { margin: 2px 4px 2px 0; }
+  body.panel #revRight .sec { flex-wrap: wrap; }
+  body.panel.viewer-open .revgrid { grid-template-columns: minmax(0, 1fr); }
+  body.panel.viewer-open #revRight { display: none; }
+}
+/* filas de la columna «Pendiente de liquidar»: la etiqueta de estado no se estira y el importe no se parte */
+#revRight .qrow { align-items: center; }
+#revRight .qrow .pill { align-self: center; white-space: nowrap; height: auto; }
+#revRight .qrow .n { white-space: nowrap; }

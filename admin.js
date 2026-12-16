@@ -1935,22 +1935,22 @@
   function mockApi(b) {
     var LT = 'Leyenda de Tartessos · 21–24 ene', ME = 'Mediterranean Epic · 4 feb';
     var META = { concepts: ['Vuelos/Barco', 'Diésel', 'Peajes/Parking', 'Comida', 'Supermercado', 'Hotel/Apartamentos', 'Coche de alquiler', 'Material/Recambios', 'Inscripciones', 'Media/Filmaker', 'Licencias/Federación', 'Gestoría/Bancos', 'Social media', 'Extras', 'Otros', 'Honorarios profesionales'],
-      events: [{ id: 'leyenda', label: LT }, { id: 'medepic', label: ME }, { id: 'abr', label: 'Andalucía Bike Race · 22–27 feb' }, { id: 'general', label: 'Gastos generales del equipo (sin evento)' }], docTypes: ['Factura completa', 'Ticket / factura simplificada'], honorarios: 'Honorarios profesionales', persons: ['Tarjeta empresa', 'Proveedor (pago por transferencia del club)', 'José María Sánchez', 'Alberto Barroso', 'Luis Pérez'] };
+      events: [{ id: 'leyenda', label: LT }, { id: 'medepic', label: ME }, { id: 'abr', label: 'Andalucía Bike Race · 22–27 feb' }, { id: 'general', label: 'Gastos generales del equipo (sin evento)' }], docTypes: ['Factura completa', 'Ticket / factura simplificada'], honorarios: 'Honorarios profesionales', persons: ['Tarjeta empresa', 'Proveedor (pago por transferencia del club)', 'Gestor del club', 'Persona A', 'Persona B'] };
     function R(id, person, date, ev, concept, supplier, amount, status, review, extra) {
       var e = META.events.filter(function (x) { return x.label === ev; })[0];
       return Object.assign({ id: id, person: person, date: date, event: ev, eventId: e ? e.id : '', concept: concept, supplier: supplier, docType: 'Ticket / factura simplificada', docNumber: '', amount: amount, net: amount, status: status, review: review, reviewNote: '', files: '', nif: '', ivaRate: '21', inClub: 'No', irpfRate: 0, notes: '', paidOn: '', voidNote: '', origin: 'App' }, extra || {});
     }
     if (!mock) mock = { seq: 0, team: {}, rows: [
-      R('A1', 'Alberto Barroso', '2026-11-11', ME, 'Hotel/Apartamentos', 'Hotel Sol', 186.16, 'Pendiente', '', { docType: 'Factura completa', docNumber: 'F-123', nif: 'B19790278', inClub: 'Sí', files: 'https://drive.google.com/file/d/1DemoHotelSol0001/view' }),
-      R('A2', 'Luis Pérez', '2026-11-18', LT, 'Comida', 'Bar Pepe', 42.5, 'Pendiente', '', { files: 'https://drive.google.com/file/d/1DemoBarPepe0001/view\nhttps://drive.google.com/file/d/1DemoBarPepe0002/view' }),
-      R('A3', 'Alberto Barroso', '2026-11-20', LT, 'Diésel', 'Repsol', 58.3, 'Pendiente', ''),
-      R('A4', 'Luis Pérez', '2026-11-25', ME, 'Material/Recambios', 'Bike Center', 312.9, 'Pendiente', '', { docType: 'Factura completa', docNumber: 'B-77', nif: 'B19790278', inClub: 'Sí', files: 'https://drive.google.com/file/d/1DemoBikeCenter01/view' }),
-      R('B1', 'Alberto Barroso', '2026-11-05', LT, 'Diésel', 'Repsol', 14, 'Pendiente', 'Revisado'),
-      R('B2', 'Alberto Barroso', '2026-11-06', LT, 'Peajes/Parking', 'Parking Centro', 6.2, 'Pendiente', 'Revisado', { reviewNote: '2026-11-06 · Auto' }),
-      R('I1', 'Alberto Barroso', '2026-11-15', ME, 'Material/Recambios', 'Decathlon', 89.9, 'Pendiente', 'Incidencia', { reviewNote: '2026-11-26 · falta el NIF', files: 'https://drive.google.com/file/d/1DemoDecathlon001/view' }),
-      R('L1', 'Alberto Barroso', '2026-11-03', LT, 'Peajes/Parking', 'Autopista AP-7', 9.8, 'Liquidado', 'Revisado', { paidOn: '2026-11-20' }),
-      R('L2', 'Luis Pérez', '2026-11-04', ME, 'Comida', 'Restaurante Mar', 27.5, 'Liquidado', 'Revisado', { paidOn: '2026-11-20' }),
-      R('V1', 'Luis Pérez', '2026-11-06', ME, 'Comida', 'Restaurante Mar', 27.5, 'Anulado', 'Revisado', { voidNote: '2026-11-07 · duplicado' }),
+      R('A1', 'Persona A', '2026-11-11', ME, 'Hotel/Apartamentos', 'Hotel Sol', 186.16, 'Pendiente', '', { docType: 'Factura completa', docNumber: 'F-123', nif: 'B19790278', inClub: 'Sí', files: 'https://drive.google.com/file/d/1DemoHotelSol0001/view' }),
+      R('A2', 'Persona B', '2026-11-18', LT, 'Comida', 'Bar Pepe', 42.5, 'Pendiente', '', { files: 'https://drive.google.com/file/d/1DemoBarPepe0001/view\nhttps://drive.google.com/file/d/1DemoBarPepe0002/view' }),
+      R('A3', 'Persona A', '2026-11-20', LT, 'Diésel', 'Repsol', 58.3, 'Pendiente', ''),
+      R('A4', 'Persona B', '2026-11-25', ME, 'Material/Recambios', 'Bike Center', 312.9, 'Pendiente', '', { docType: 'Factura completa', docNumber: 'B-77', nif: 'B19790278', inClub: 'Sí', files: 'https://drive.google.com/file/d/1DemoBikeCenter01/view' }),
+      R('B1', 'Persona A', '2026-11-05', LT, 'Diésel', 'Repsol', 14, 'Pendiente', 'Revisado'),
+      R('B2', 'Persona A', '2026-11-06', LT, 'Peajes/Parking', 'Parking Centro', 6.2, 'Pendiente', 'Revisado', { reviewNote: '2026-11-06 · Auto' }),
+      R('I1', 'Persona A', '2026-11-15', ME, 'Material/Recambios', 'Decathlon', 89.9, 'Pendiente', 'Incidencia', { reviewNote: '2026-11-26 · falta el NIF', files: 'https://drive.google.com/file/d/1DemoDecathlon001/view' }),
+      R('L1', 'Persona A', '2026-11-03', LT, 'Peajes/Parking', 'Autopista AP-7', 9.8, 'Liquidado', 'Revisado', { paidOn: '2026-11-20' }),
+      R('L2', 'Persona B', '2026-11-04', ME, 'Comida', 'Restaurante Mar', 27.5, 'Liquidado', 'Revisado', { paidOn: '2026-11-20' }),
+      R('V1', 'Persona B', '2026-11-06', ME, 'Comida', 'Restaurante Mar', 27.5, 'Anulado', 'Revisado', { voidNote: '2026-11-07 · duplicado' }),
       R('T1', 'Tarjeta empresa', '2026-11-08', 'Gastos generales del equipo (sin evento)', 'Gestoría/Bancos', 'Gestoría López', 121, 'No aplica', 'Revisado', { docType: 'Factura completa', docNumber: '88', nif: 'B19790278', inClub: 'Sí' })], paid: [],
       carry: { from: '2026-T4', amount: 334.27, status: 'provisional', note: 'Pendiente de presentar el 4T de 2026', at: '2026-11-20 10:00' },
       emitidas: [{ id: 'E1', date: '2027-01-15', number: '2027-001', client: 'Ayuntamiento de Morón', base: 800, iva: 168, total: 968, quarter: '2027-T1' }, { id: 'E2', date: '2027-04-10', number: '2027-002', client: 'Bicicletas Sol S.L.', base: 400, iva: 84, total: 484, quarter: '2027-T2' }],
@@ -1977,7 +1977,7 @@
           flags: [{ k: 'warn', t: 'Fecha de 2026: va al Excel IVA 2026, no a la plataforma 2027' }, { k: 'warn', t: 'Emisor extranjero: IVA no deducible (el total es gasto)' }, { k: 'warn', t: 'No está a nombre del club: su IVA no es deducible' }] },
         { id: 'B3', arrived: '2026-12-14 11:02', origin: 'Subida', from: 'Administración', subject: '', url: 'https://drive.google.com/file/d/1DemoBikeCenter01/view', status: 'Pendiente', mailUrl: '',
           read: { legible: true, tipoDocumento: 'Factura completa', proveedor: 'Bike Center', nifEmisor: 'B19790278', numeroDocumento: 'B-77', fecha: '2026-11-25', total: 312.9, moneda: 'EUR', iva: [{ tipo: 21, base: 258.6, cuota: 54.3 }], aNombreDelClub: true, concepto: 'Material/Recambios', notas: '', dudas: [] },
-          flags: [{ k: 'bad', t: 'Ya registrada: A4 (Luis Pérez)' }, { k: 'warn', t: 'Fecha de 2026: va al Excel IVA 2026, no a la plataforma 2027' }] },
+          flags: [{ k: 'bad', t: 'Ya registrada: A4 (Persona B)' }, { k: 'warn', t: 'Fecha de 2026: va al Excel IVA 2026, no a la plataforma 2027' }] },
         { id: 'B4', arrived: '2026-12-13 10:00', origin: 'Correo', from: 'Club <club@ejemplo.es>', subject: 'Factura patrocinio', url: 'https://drive.google.com/file/d/1DemoEmitida001/view', status: 'Pendiente', mailUrl: 'https://mail.google.com/mail/u/0/#all/demo4', read: null,
           flags: [{ k: 'info', t: 'Sin lectura automática: tope diario alcanzado' }] },
         { id: 'B0', arrived: '2026-12-12 10:00', origin: 'Correo', from: 'Ryanair <x@ryanair.com>', subject: 'Tu reserva', url: '', status: 'Sin adjunto', note: 'El correo no trae PDF ni foto: si la factura va en un enlace, descárgala y súbela aquí', mailUrl: 'https://mail.google.com/mail/u/0/#all/demo0', read: null, flags: [] }] };
@@ -1992,7 +1992,7 @@
       if (b.action === 'adminInboxRead') { var rd = bj(b.id); rd.read = { legible: true, tipoDocumento: 'Factura completa', proveedor: 'C.D. Probikes Morón', nifEmisor: 'G04981965', numeroDocumento: '0001-000039', fecha: '2027-01-10', total: 1210, moneda: 'EUR', iva: [{ tipo: 21, base: 1000, cuota: 210 }], aNombreDelClub: false, concepto: '', notas: '', dudas: [] }; rd.flags = [{ k: 'bad', t: 'La ha emitido el club: es una factura EMITIDA, no un gasto' }]; return ok({ read: rd.read }); }
       if (b.action === 'adminInboxResolve') { var rs = bj(b.id); if (!rs) return bad('Documento no encontrado'); if (b.status === 'Descartado' && !b.note) return bad('Escribe el motivo'); rs.status = b.status; rs.note = b.note || rs.note; rs.resolved = b.status === 'Pendiente' ? '' : stamp(); return ok({ id: rs.id, status: rs.status }); }
       if (b.action === 'adminInboxRegister') { var rg = bj(b.id); if (!rg || rg.status !== 'Pendiente') return bad('Este documento ya está resuelto'); var d = b.data || {};
-        if ((rg.flags || []).some(function (f) { return /^Ya registrada/.test(f.t); })) return Promise.resolve({ ok: false, duplicate: true, message: 'Esta factura (nº ' + d.docNumber + ', NIF ' + d.nif + ') ya está registrada (A4, de Luis Pérez).' });
+        if ((rg.flags || []).some(function (f) { return /^Ya registrada/.test(f.t); })) return Promise.resolve({ ok: false, duplicate: true, message: 'Esta factura (nº ' + d.docNumber + ', NIF ' + d.nif + ') ya está registrada (A4, de Persona B).' });
         var e = META.events.filter(function (x) { return x.id === d.eventId; })[0], nid = 'N' + (++mock.seq);
         rows.push(R(nid, d.person, d.date, e ? e.label : '', d.concept, d.supplier, Number(d.amount), d.person === 'Tarjeta empresa' ? 'No aplica' : 'Pendiente', '', { docType: d.docType, docNumber: d.docNumber, nif: d.nif, inClub: d.inClub, origin: 'Bandeja (' + rg.origin + ')', files: rg.url }));
         rg.status = 'Registrado'; rg.expense = nid; rg.resolved = stamp(); return ok({ id: nid }); }
@@ -2015,10 +2015,10 @@
       /* v38: gasto por partida (byEvent) coherente con la hoja de presupuesto simulada. */
       var part = function (ev) { var k = String(ev).split(' · ')[0].toUpperCase(); return /GENERALES/.test(k) ? 'IMPROVISTOS' : k; }, be = {};
       rows.filter(function (i) { return i.status !== 'Anulado'; }).forEach(function (i) { var k = part(i.event), o = be[k] = be[k] || { partida: k, total: 0, count: 0, byConcept: {}, quarter: '2026-T4' }; o.total = r2(o.total + i.amount); o.count++; o.byConcept[i.concept] = r2((o.byConcept[i.concept] || 0) + i.amount); });
-      be['S. ALBERTO BARROSO'] = { partida: 'S. Alberto Barroso', total: 3000, count: 3, byConcept: { 'Honorarios profesionales': 3000 }, quarter: '2026-T4' };
+      be['S. PERSONA A'] = { partida: 'S. Persona A', total: 3000, count: 3, byConcept: { 'Honorarios profesionales': 3000 }, quarter: '2026-T4' };
       be['LICENCIAS'] = { partida: 'Licencias', total: 385, count: 1, byConcept: { 'Licencias/Federación': 385 }, quarter: '2026-T4' };
       be['SOCIAL MEDIA'] = { partida: 'Social media', total: 790, count: 2, byConcept: { 'Social media': 790 }, quarter: '2026-T4' };
-      var bud = [['LEYENDA DE TARTESSOS', 3250], ['ANDALUCÍA BIKE RACE', 4750], ['MEDITERRANEAN EPIC', 2800], ['THE TRAKA', 3150], ['SWISS EPIC', 9600], ['IMPROVISTOS', 2000], ['LICENCIAS', 400], ['SOCIAL MEDIA', 750], ['S. ALBERTO BARROSO', 12000]];
+      var bud = [['LEYENDA DE TARTESSOS', 3250], ['ANDALUCÍA BIKE RACE', 4750], ['MEDITERRANEAN EPIC', 2800], ['THE TRAKA', 3150], ['SWISS EPIC', 9600], ['IMPROVISTOS', 2000], ['LICENCIAS', 400], ['SOCIAL MEDIA', 750], ['S. PERSONA A', 12000]];
       var pres = { ok: true, items: bud.map(function (b) { return { partida: b[0], previsto: b[1], real: be[b[0]] ? be[b[0]].total : 0, dates: '', closing: '' }; }), totalPrevisto: bud.reduce(function (a, b) { return a + b[1]; }, 0) };
       /* demo: window.__mockOld = true simula el servidor antiguo (sin version ni novedades v38); window.__mockSync = true, volcado pendiente. El refresco con fresh:true tarda 600 ms, como una red real. */
       var old = !!window.__mockOld || /[?&]old=1/.test(location.search), syncP = !!window.__mockSync || /[?&]sync=1/.test(location.search); /* también ?mock=1&old=1 y ?mock=1&sync=1 */
@@ -2033,7 +2033,7 @@
       return wrap(Object.assign(rep38, { generated: stamp(), cached: !b.fresh,
         byEvent: Object.keys(be).map(function (k) { return be[k]; }),
         porRevisar: rows.filter(function (i) { return !i.review && i.status !== 'Anulado'; }).map(function (i) { return Object.assign({}, i); }), meta: META,
-        team: ['José María Sánchez', 'Alberto Barroso', 'Luis Pérez Martínez', 'Diego del Valle'].map(function (n) { return { name: n, email: mock.team[n] || '' }; }),
+        team: ['Gestor del club', 'Persona A', 'Persona B', 'Corredor C'].map(function (n) { return { name: n, email: mock.team[n] || '' }; }),
         pending: Object.keys(pend).map(function (k) { return pend[k]; }), registroRows: rows.length, control: Object.assign({ backup: 'OK', detail: 'Todo correcto', at: '2026-11-27 03:50', health: { rows: rows.length, expected: 1, found: 1, missing: [] } }, mock.control || {}),
         warnings: ['Hay 4 gastos con más de 7 días sin revisar.', 'El saldo de IVA a favor de 2026 sigue como provisional.'],
         nextDeadline: { date: dls, title: 'IVA e IRPF del 4T de 2026', days: 12 },
