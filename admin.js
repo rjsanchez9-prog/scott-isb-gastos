@@ -914,7 +914,7 @@
     var h = '<div class="card bjhead"><h2 style="margin:0 0 4px">Bandeja de documentos</h2>'
       + '<p class="muted small">Llegan aquí los PDF y fotos de los correos con la etiqueta <b>«' + esc(c.label || '') + '»</b> de Gmail' + (c.auto ? ', las facturas que encuentra solas en todo tu correo (desde el ' + esc(dmy(c.autoFrom)) + ')' : '') + ' y lo que subas desde aquí. La IA los lee y avisa de lo importante; tú decides si se registran como gasto. No se borra nada.</p>'
       + '<p class="muted small" style="margin:0 0 8px">Lectura automática del correo (cada hora): <b>' + (c.on ? 'activada' : 'apagada') + '</b>' + (c.last ? ' · última revisión ' + esc(dmy(c.last, true)) : '') + (ai.enabled ? '' : ' · <span class="aiwarn" style="color:var(--warn)">la lectura con IA está apagada: los documentos entran sin leer</span>') + '</p>'
-      + '<div class="acts"><button id="bjScan" class="abtn go" type="button">Revisar el correo ahora</button><label class="abtn link bjup">Subir documentos<input id="bjFile" type="file" accept="application/pdf,image/jpeg,image/png" multiple hidden></label>'
+      + '<div class="acts"><button id="bjNueva" class="abtn go" type="button">Nueva factura recibida</button><button id="bjScan" class="abtn" type="button">Revisar el correo ahora</button><label class="abtn link bjup">Subir documentos<input id="bjFile" type="file" accept="application/pdf,image/jpeg,image/png" multiple hidden></label>'
       + '<button id="bjAuto" class="abtn link" type="button">' + (c.on ? 'Apagar la lectura automática' : 'Activar la lectura automática') + '</button>'
       + '<button id="bjFind" class="abtn link" type="button">' + (c.auto ? 'Dejar de buscar facturas en todo el correo' : 'Buscar facturas solas en todo el correo') + '</button></div><div id="bjMsg" class="msg"></div></div>';
     var isPers = function (x) { return x.guess === 'personal' || x.guess === 'nofactura'; }, team = b.pending.filter(function (x) { return !isPers(x); }), pers = b.pending.filter(isPers);
@@ -927,6 +927,7 @@
     thObserve(el);
     $('bjScan').addEventListener('click', bjScan);
     $('bjFile').addEventListener('change', function () { bjUpload(this.files); this.value = ''; });
+    $('bjNueva').addEventListener('click', nuevaFactura);
     $('bjAuto').addEventListener('click', function () {
       busy(true, 'Guardando…'); touch();
       api({ action: 'adminInboxConfig', on: !c.on }).then(function (res) {
@@ -1058,6 +1059,132 @@
     });
   }
 
+  /* ---------- nueva factura recibida (v47.3): se sube, la IA la lee y rellena el desglose; se revisa y se guarda como gasto ---------- */
+  function nuevaFactura() {
+    var m = state.rep && state.rep.meta; if (!m || !m.persons) { toast('Falta la versión 40 del servidor.'); return; }
+    var irc = (state.rep.config && state.rep.config.irpfConcepts) || [m.honorarios, 'Media/Filmaker', 'Social media'];
+    var nf = { id: '', url: '', name: '', totalTocado: false };
+    var opt = function (arr, cur, blank) { return (blank ? '<option value="">' + blank + '</option>' : '') + arr.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(cur) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join(''); };
+    var imp = function (id, lab) { return '<label>' + lab + '<input id="' + id + '" type="text" inputmode="decimal" autocomplete="off"></label>'; };
+    var hoy = new Date(); hoy = hoy.getFullYear() + '-' + String(hoy.getMonth() + 1).padStart(2, '0') + '-' + String(hoy.getDate()).padStart(2, '0');
+    var h = '<div class="nf">'
+      + '<div class="nf-doc"><div id="nfZona" class="nf-zona"><span class="nf-ico" aria-hidden="true">&#8593;</span><p>PDF o foto de la factura. Se lee sola y rellena los campos; después se guarda en Drive junto al gasto.</p>'
+      + '<label class="abtn go nf-elegir">Elegir archivo<input id="nfFile" type="file" accept="application/pdf,image/jpeg,image/png" hidden></label></div>'
+      + '<div id="nfLeido" class="nf-leido" hidden></div></div>'
+      + '<div class="nf-campos frm">'
+      + '<div class="row"><label>Fecha de la factura *<input id="nfDate" type="date" value="' + hoy + '"></label><label>Nº de factura<input id="nfNum" type="text"></label></div>'
+      + '<div class="row"><label>NIF del proveedor<input id="nfNif" type="text"></label><label>Proveedor *<input id="nfSup" type="text"></label></div>'
+      + '<div class="row"><label>Evento *<select id="nfEv">' + opt(m.events.map(function (e) { return [e.id, e.label]; }), '', 'Elegir…') + '</select></label>'
+      + '<label>Categoría de gasto *<select id="nfCon">' + opt(m.concepts.map(function (c) { return [c, c]; }), '', 'Elegir…') + '</select></label></div>'
+      + '<h3 class="nf-h">Importes</h3>'
+      + '<div class="row">' + imp('nfB21', 'Base 21 %') + imp('nfC21', 'Cuota 21 %') + imp('nfB0', 'Base exenta o sin IVA') + '</div>'
+      + '<div class="row">' + imp('nfB10', 'Base 10 %') + imp('nfC10', 'Cuota 10 %') + '<label id="nfIrW" hidden>% retención IRPF<input id="nfIr" type="text" inputmode="decimal" value="0"></label><span class="nf-hueco" id="nfIrH"></span></div>'
+      + '<div class="row">' + imp('nfB4', 'Base 4 %') + imp('nfC4', 'Cuota 4 %') + imp('nfTot', 'Total factura *') + '</div>'
+      + '<p id="nfSuma" class="muted small nf-suma"></p>'
+      + '<div class="row"><label>¿Quién lo pagó? *<select id="nfPer">' + opt(m.persons.map(function (p) { return [p, p]; }), 'Tarjeta empresa') + '</select></label>'
+      + '<label>Tipo de documento<select id="nfDt">' + opt(m.docTypes.map(function (d) { return [d, d]; }), m.docTypes[0]) + '</select></label></div>'
+      + '<div class="row"><label>A nombre del club (IVA deducible) *<select id="nfClub">' + opt([['Sí', 'Sí'], ['No', 'No']], 'Sí') + '</select></label><span class="nf-hueco"></span></div>'
+      + '<label>Notas<input id="nfNotes" type="text" maxlength="200"></label></div></div>'
+      + '<p class="muted small">El gasto queda <b>por revisar</b>, como cualquier otro. Si cierras sin guardar, el documento se queda en la Bandeja para registrarlo después.</p>'
+      + '<div class="acts"><button id="nfSave" class="abtn go" type="button">Guardar factura</button><button id="nfCancel" class="abtn link" type="button">Cancelar</button></div><div id="nfMsg" class="msg"></div>';
+    $('fixTitle').textContent = 'Nueva factura recibida';
+    $('fixBody').innerHTML = h; $('fix').classList.add('ancho'); openModal();
+    var R = [['21', 'nfB21', 'nfC21'], ['10', 'nfB10', 'nfC10'], ['4', 'nfB4', 'nfC4']];
+    var val = function (id) { var v = $(id).value.trim(); return v === '' ? null : num(v); };
+    var put = function (id, v) { $(id).value = v == null || v === '' || isNaN(v) ? '' : r2(v).toFixed(2).replace('.', ','); };
+    function suma() { var s = 0; R.forEach(function (x) { s += (val(x[1]) || 0) + (val(x[2]) || 0); }); s += val('nfB0') || 0; return r2(s); }
+    function recalc() {
+      var s = suma(); if (!nf.totalTocado && s > 0) put('nfTot', s);
+      var t = val('nfTot'), d = t != null && !isNaN(t) ? r2(t - s) : 0;
+      $('nfSuma').textContent = s > 0 ? 'Bases + cuotas: ' + fmt(s) + ' €' + (Math.abs(d) > 0.05 ? ' · no cuadra con el total (diferencia ' + fmt(d) + ' €)' : ' · cuadra con el total') : '';
+      $('nfSuma').className = 'muted small nf-suma' + (s > 0 && Math.abs(d) > 0.05 ? ' mal' : '');
+    }
+    R.forEach(function (x) {
+      $(x[1]).addEventListener('input', function () { var b = val(x[1]); if (!$(x[2]).dataset.tocado) put(x[2], b != null && !isNaN(b) ? b * Number(x[0]) / 100 : null); recalc(); });
+      $(x[2]).addEventListener('input', function () { $(x[2]).dataset.tocado = $(x[2]).value ? '1' : ''; recalc(); });
+    });
+    $('nfB0').addEventListener('input', recalc);
+    $('nfTot').addEventListener('input', function () { nf.totalTocado = !!$('nfTot').value; recalc(); });
+    function irpfVis() { var on = irc.indexOf($('nfCon').value) >= 0; $('nfIrW').hidden = !on; $('nfIrH').hidden = on; }
+    $('nfCon').addEventListener('change', irpfVis);
+    $('nfCancel').addEventListener('click', function () { cerrarNf(); });
+    function cerrarNf() { $('fix').classList.remove('ancho'); closeFix(); if (nf.id) { state.bj = null; refreshBg(); } }
+    function rellenar(r) {
+      r = r || {};
+      if (r.fecha) $('nfDate').value = r.fecha;
+      if (r.numeroDocumento) $('nfNum').value = r.numeroDocumento;
+      if (r.nifEmisor) $('nfNif').value = r.nifEmisor;
+      if (r.proveedor) $('nfSup').value = r.proveedor;
+      if (m.concepts.indexOf(r.concepto) >= 0) { $('nfCon').value = r.concepto; irpfVis(); }
+      if (m.docTypes.indexOf(r.tipoDocumento) >= 0) $('nfDt').value = r.tipoDocumento;
+      if (r.aNombreDelClub === true) $('nfClub').value = 'Sí'; else if (r.aNombreDelClub === false) $('nfClub').value = 'No';
+      if (r.notas) $('nfNotes').value = String(r.notas).slice(0, 200);
+      var ivas = Array.isArray(r.iva) ? r.iva : [], otros = [];
+      ivas.forEach(function (x) {
+        var t = Number(x && x.tipo), f = R.filter(function (y) { return Number(y[0]) === t; })[0];
+        if (f) { put(f[1], (val(f[1]) || 0) + (Number(x.base) || 0)); put(f[2], (val(f[2]) || 0) + (Number(x.cuota) || 0)); $(f[2]).dataset.tocado = '1'; }
+        else if (t === 0) put('nfB0', (val('nfB0') || 0) + (Number(x.base) || 0));
+        else otros.push(t + ' %');
+      });
+      if (r.total != null) { put('nfTot', Number(r.total)); nf.totalTocado = true; }
+      recalc();
+      var dudas = (Array.isArray(r.dudas) ? r.dudas : []).concat(otros.length ? ['Tipo de IVA no previsto: ' + otros.join(', ') + '; revisa el desglose.'] : []);
+      return dudas;
+    }
+    $('nfFile').addEventListener('change', function () {
+      var f = this.files && this.files[0]; this.value = ''; if (!f) return;
+      if (nf.id) { msg('nfMsg', 'Ya hay un documento en esta factura. Cancela y empieza otra para subir uno distinto.', false); return; }
+      if (f.size > 10 * 1024 * 1024) { msg('nfMsg', 'Pesa más de 10 MB.', false); return; }
+      busy(true, 'Subiendo la factura…'); touch();
+      var fr = new FileReader();
+      fr.onerror = function () { busy(false); msg('nfMsg', 'No se pudo leer el archivo.', false); };
+      fr.onload = function () {
+        api({ action: 'adminInboxUpload', files: [{ name: f.name, mime: f.type, base64: String(fr.result).split(',')[1] }] }).then(function (res) {
+          if (!res || !res.ok || !res.files || !res.files[0] || !res.files[0].id) { busy(false); msg('nfMsg', srvErr(res, 'No se pudo subir'), false); return; }
+          nf.id = res.files[0].id; nf.name = f.name;
+          $('nfZona').hidden = true; $('nfLeido').hidden = false;
+          $('nfLeido').innerHTML = '<p><b>' + esc(f.name) + '</b>' + (res.files[0].repeated ? '<br><span class="muted small">Ya estaba en la Bandeja: se usa ese.</span>' : '') + '</p><p class="muted small">Leyendo con la IA…</p>';
+          busy(true, 'Leyendo con la IA…');
+          api({ action: 'adminInboxRead', id: nf.id }).then(function (rd) {
+            busy(false);
+            if (!rd || !rd.ok) { $('nfLeido').querySelector('.muted:last-child').textContent = 'No se pudo leer sola (' + srvErr(rd, 'sin lectura') + '). Rellena los campos a mano.'; return; }
+            var du = rellenar(rd.read);
+            $('nfLeido').querySelector('.muted:last-child').innerHTML = 'Leída con la IA. Revisa los datos, el evento y la categoría antes de guardar.'
+              + (du.length ? '<ul class="bjfl">' + du.map(function (d) { return '<li class="bjf warn">' + esc(d) + '</li>'; }).join('') + '</ul>' : '');
+          });
+        });
+      };
+      fr.readAsDataURL(f);
+    });
+    $('nfSave').addEventListener('click', function () { guardar(false); });
+    function guardar(force) {
+      var e = function (t) { msg('nfMsg', t, false); };
+      if (!nf.id) return e('Sube primero el PDF o la foto de la factura.');
+      if (!$('nfDate').value) return e('Escribe la fecha de la factura.');
+      if (!$('nfSup').value.trim()) return e('Escribe el proveedor.');
+      if (!$('nfEv').value) return e('Elige el evento.');
+      if (!$('nfCon').value) return e('Elige la categoría de gasto.');
+      var tot = val('nfTot'); if (tot == null || isNaN(tot) || tot <= 0) return e('Escribe el total de la factura.');
+      var br = [];
+      R.forEach(function (x) { var b = val(x[1]), c = val(x[2]); if ((b != null && isNaN(b)) || (c != null && isNaN(c))) br.push(null); else if (b) br.push({ r: Number(x[0]), b: r2(b), c: r2(c || 0) }); });
+      var b0 = val('nfB0'); if (b0 != null && isNaN(b0)) br.push(null); else if (b0) br.push({ r: 0, b: r2(b0), c: 0 });
+      if (br.some(function (x) { return !x; })) return e('Hay un importe mal escrito.');
+      if (!br.length) return e('Escribe al menos una base (o la base exenta).');
+      if (br.length > 4) return e('Como mucho 4 tipos de IVA.');
+      if (Math.abs(suma() - tot) > 0.05) return e('Las bases y cuotas no cuadran con el total: revísalo.');
+      var data = { person: $('nfPer').value, eventId: $('nfEv').value, concept: $('nfCon').value, date: $('nfDate').value, amount: r2(tot), supplier: $('nfSup').value.trim(), docNumber: $('nfNum').value.trim(), nif: $('nfNif').value.trim(), docType: $('nfDt').value, inClub: $('nfClub').value, notes: $('nfNotes').value.trim() };
+      if (br.length === 1) data.ivaRate = String(br[0].r); else { data.ivaRate = 'multi'; data.ivaBreakdown = br; }
+      if (irc.indexOf(data.concept) >= 0) { var ir = val('nfIr'); if (ir == null || isNaN(ir)) return e('Escribe la retención de IRPF (0 si no lleva).'); data.irpfRate = ir; }
+      busy(true, 'Guardando…'); touch();
+      api({ action: 'adminInboxRegister', id: nf.id, data: data, force: force === true }).then(function (res) {
+        busy(false);
+        if (res && res.duplicate && !force && /^Ya hay un gasto de/.test(String(res.message || ''))) { if (window.confirm(res.message + '\n\n¿Guardarla igualmente?')) guardar(true); return; }
+        if (!res || !res.ok) { msg('nfMsg', res && res.duplicate ? res.message : srvErr(res, 'No se pudo guardar'), false); return; }
+        nf.id = ''; $('fix').classList.remove('ancho'); closeFix(); state.hist = null; state.bj = null;
+        reload('Factura guardada: gasto ' + res.id + ', ya está en «Revisar».');
+      });
+    }
+  }
   /* ---------- corregir un gasto (el original queda anulado con el motivo; se crea otro con los datos corregidos) ---------- */
   function openFix(it) {
     var m = state.rep.meta;
@@ -1987,9 +2114,9 @@
         BJ.items.unshift({ id: 'B5', arrived: stamp(), origin: 'Correo', from: 'Repsol <efactura@repsol.com>', subject: 'Factura electrónica', url: 'https://drive.google.com/file/d/1DemoRepsol0001/view', status: 'Pendiente', mailUrl: 'https://mail.google.com/mail/u/0/#all/demo5',
           read: { legible: true, tipoDocumento: 'Factura completa', proveedor: 'Repsol Comercial', nifEmisor: 'A80298839', numeroDocumento: 'R-55', fecha: '2027-01-20', total: 70.5, moneda: 'EUR', iva: [{ tipo: 21, base: 58.26, cuota: 12.24 }], aNombreDelClub: true, concepto: 'Diésel', notas: '', dudas: [] }, flags: [] });
         return new Promise(function (res) { setTimeout(function () { res({ ok: true, added: 1, repeated: 0, more: false }); }, 700); }); }
-      if (b.action === 'adminInboxUpload') { (b.files || []).forEach(function (f) { BJ.items.unshift({ id: 'B' + (++mock.seq + 100), arrived: stamp(), origin: 'Subida', from: 'Administración', subject: '', name: f.name, url: '', status: 'Pendiente', read: null, flags: [{ k: 'info', t: 'Sin lectura automática: (demo)' }] }); }); return ok({ files: (b.files || []).map(function (f) { return { name: f.name, repeated: false }; }) }); }
+      if (b.action === 'adminInboxUpload') { var upIds = []; (b.files || []).forEach(function (f) { var nid = 'B' + (++mock.seq + 100); upIds.push(nid); BJ.items.unshift({ id: nid, demoUp: true, arrived: stamp(), origin: 'Subida', from: 'Administración', subject: '', name: f.name, url: '', status: 'Pendiente', read: null, flags: [{ k: 'info', t: 'Sin lectura automática: (demo)' }] }); }); return ok({ files: (b.files || []).map(function (f, i) { return { name: f.name, id: upIds[i], repeated: false }; }) }); }
       if (b.action === 'adminInboxConfig') { if (b.on != null) BJ.cfg.on = !!b.on; if (b.auto != null) BJ.cfg.auto = !!b.auto; return ok({ cfg: BJ.cfg }); }
-      if (b.action === 'adminInboxRead') { var rd = bj(b.id); rd.read = { legible: true, tipoDocumento: 'Factura completa', proveedor: 'C.D. Probikes Morón', nifEmisor: 'G04981965', numeroDocumento: '0001-000039', fecha: '2027-01-10', total: 1210, moneda: 'EUR', iva: [{ tipo: 21, base: 1000, cuota: 210 }], aNombreDelClub: false, concepto: '', notas: '', dudas: [] }; rd.flags = [{ k: 'bad', t: 'La ha emitido el club: es una factura EMITIDA, no un gasto' }]; return ok({ read: rd.read }); }
+      if (b.action === 'adminInboxRead') { var rd = bj(b.id); if (rd && rd.demoUp) { rd.read = { legible: true, tipoDocumento: 'Factura completa', proveedor: 'Hotel Ejemplo S.L.', nifEmisor: 'B12345674', numeroDocumento: 'H-2027-0042', fecha: '2027-01-12', total: 335.5, moneda: 'EUR', iva: [{ tipo: 10, base: 250, cuota: 25 }, { tipo: 21, base: 50, cuota: 10.5 }], aNombreDelClub: true, concepto: 'Hotel/Apartamentos', notas: '', dudas: [] }; rd.flags = []; return new Promise(function (res) { setTimeout(function () { res({ ok: true, read: rd.read }); }, 600); }); } rd.read = { legible: true, tipoDocumento: 'Factura completa', proveedor: 'C.D. Probikes Morón', nifEmisor: 'G04981965', numeroDocumento: '0001-000039', fecha: '2027-01-10', total: 1210, moneda: 'EUR', iva: [{ tipo: 21, base: 1000, cuota: 210 }], aNombreDelClub: false, concepto: '', notas: '', dudas: [] }; rd.flags = [{ k: 'bad', t: 'La ha emitido el club: es una factura EMITIDA, no un gasto' }]; return ok({ read: rd.read }); }
       if (b.action === 'adminInboxResolve') { var rs = bj(b.id); if (!rs) return bad('Documento no encontrado'); if (b.status === 'Descartado' && !b.note) return bad('Escribe el motivo'); rs.status = b.status; rs.note = b.note || rs.note; rs.resolved = b.status === 'Pendiente' ? '' : stamp(); return ok({ id: rs.id, status: rs.status }); }
       if (b.action === 'adminInboxRegister') { var rg = bj(b.id); if (!rg || rg.status !== 'Pendiente') return bad('Este documento ya está resuelto'); var d = b.data || {};
         if ((rg.flags || []).some(function (f) { return /^Ya registrada/.test(f.t); })) return Promise.resolve({ ok: false, duplicate: true, message: 'Esta factura (nº ' + d.docNumber + ', NIF ' + d.nif + ') ya está registrada (A4, de Persona B).' });
@@ -2238,5 +2365,5 @@
   var saved = '', savedLocal = false; try { saved = sessionStorage.getItem('ga.s') || ''; if (!saved) { saved = localStorage.getItem('ga.s') || ''; savedLocal = !!saved; } state.sinfo = JSON.parse(sessionStorage.getItem('ga.si') || localStorage.getItem('ga.si') || 'null'); } catch (e) {}
   if (MOCK) { state.sinfo = { email: 'demo@ejemplo.es', via: 'codigo', expires: '' }; login('demo', false, true); } else if (saved) login(saved, savedLocal, true);
   /* v47: el panel nuevo (panel.html) reutiliza este archivo y necesita leer el estado y algunas funciones. */
-  window.ADMIN = { state: state, selectTab: selectTab, reload: reload, refreshBg: refreshBg, budgetDev: budgetDev, readyOf: readyOf, docPending: docPending, loadDoc: loadDoc, curQuarter: curQuarter, fmt: fmt, esc: esc, plural: plural, daysText: daysText, normKey: normKey, r2: r2, logout: logout };
+  window.ADMIN = { nuevaFactura: nuevaFactura, state: state, selectTab: selectTab, reload: reload, refreshBg: refreshBg, budgetDev: budgetDev, readyOf: readyOf, docPending: docPending, loadDoc: loadDoc, curQuarter: curQuarter, fmt: fmt, esc: esc, plural: plural, daysText: daysText, normKey: normKey, r2: r2, logout: logout };
 })();

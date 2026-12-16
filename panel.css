@@ -205,3 +205,5 @@ main.contenido > div[id^="tab-"] { max-width: none; margin: 0; }
 #revRight .qrow { align-items: center; }
 #revRight .qrow .pill { align-self: center; white-space: nowrap; height: auto; }
 #revRight .qrow .n { white-space: nowrap; }
+/* v47.3: ventanas, visor, espera y avisos por encima del menú lateral (30) y la barra superior (25) */
+body.panel .fixwrap { z-index: 40; } body.panel .vwwrap { z-index: 41; } body.panel .busy { z-index: 45; } body.panel .toast { z-index: 46; }

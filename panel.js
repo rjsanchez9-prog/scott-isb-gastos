@@ -126,13 +126,14 @@
     var temporada = '<div class="mes-rejilla"><div class="mes-dato"><div class="v">' + fmt(gasto) + ' €</div><div class="l">Gastado con IVA</div><div class="s">' + plural(nDocs, 'gasto registrado', 'gastos registrados') + '</div></div><div class="mes-dato"><div class="v">' + emN + '</div><div class="l">Facturas emitidas</div></div><div class="mes-dato"><div class="v" style="font-size:1rem">' + iva + '</div><div class="l">IVA ' + esc(cqT) + '</div></div></div>';
 
     box.innerHTML = '<div class="cab-vista"><div><h1>' + saludo() + '</h1><span class="sub">' + fechaLarga() + (r.generated ? ' · datos de las ' + esc(String(r.generated).slice(11, 16)) + (r.cached ? ' (caché)' : '') : '') + '</span></div>'
-      + '<div class="acciones"><button type="button" class="btn medio blanco" data-ir="pan">' + ico('subir') + 'Subir extracto del banco</button><button type="button" class="btn medio blanco" data-ir="bj">' + ico('factura') + 'Registrar factura</button><button type="button" class="btn medio primary" data-ir="rev">' + ico('check') + 'Revisar gastos</button></div></div>'
+      + '<div class="acciones"><button type="button" class="btn medio blanco" data-ir="pan">' + ico('subir') + 'Subir extracto del banco</button><button type="button" class="btn medio blanco" id="btnNuevaFactura">' + ico('factura') + 'Nueva factura recibida</button><button type="button" class="btn medio primary" data-ir="rev">' + ico('check') + 'Revisar gastos</button></div></div>'
       + '<div class="kpis-inicio">' + k + '</div>'
       + '<div class="inicio-rejilla"><div class="columna"><div class="tarjeta" id="listaPendientes"><div class="cab-tarjeta"><h2>Pendientes de atender' + (P.length ? ' <span class="insignia">' + P.length + '</span>' : '') + '</h2><button type="button" class="enlace-ver" data-ir="pan">Ver el panel completo</button></div><div class="lista-scroll">' + lista + '</div></div>'
       + '<div class="tarjeta"><div class="cab-tarjeta"><h2>Temporada 2027</h2><button type="button" class="enlace-ver" data-ir="his">Histórico</button></div>' + temporada + '</div></div>'
       + '<div class="columna"><div class="tarjeta"><div class="cab-tarjeta"><h2>Presupuesto</h2><button type="button" class="enlace-ver" data-ir="pan">Por partidas</button></div>' + partidas + '</div>'
       + '<div class="tarjeta"><div class="cab-tarjeta"><h2>Próximos plazos</h2><button type="button" class="enlace-ver" data-ir="imp">Impuestos</button></div>' + plazos + '</div></div></div>';
     Array.prototype.forEach.call(box.querySelectorAll('[data-ir]'), function (b) { b.addEventListener('click', function () { irA(b.dataset.ir); }); });
+    var nfb = $('btnNuevaFactura'); if (nfb) nfb.addEventListener('click', function () { A.nuevaFactura(); });
     insignias();
   }
 
