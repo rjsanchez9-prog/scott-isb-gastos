@@ -1336,10 +1336,21 @@
     html += '<div id="chIva" class="chart-box"></div>' + (state.wide ? '' : '<div id="chDl2" class="chart-box"></div>');
     html += '<div class="sec"><span>IVA e IRPF por trimestre</span></div>';
     var cy = r.ivaCarry;
-    html += '<div class="acard"><div class="top1"><div><div class="ttl">Saldo de IVA a favor de 2026' + (cy ? ' <span class="pill ' + (cy.status === 'definitivo' ? 'rev' : 'pend') + '">' + (cy.status === 'definitivo' ? 'Definitivo' : 'Provisional') + '</span>' : '') + '</div>'
-      + '<div class="sub2">' + (cy ? 'A compensar en 2027' + (cy.at ? ' · anotado el ' + esc(dmy(cy.at)) : '') : 'Todavía no hay saldo anotado.') + '</div>' + (cy && cy.note ? '<div class="sub2">' + esc(cy.note) + '</div>' : '') + '</div>'
-      + '<div class="amt">' + (cy ? fmt(cy.amount) + ' €' : '—') + '</div></div>'
-      + '<details class="more2" style="margin:10px 0 0"><summary>Cambiar el saldo</summary><div class="frm"><div class="row"><input id="cAmt" type="text" inputmode="decimal" placeholder="Importe (€)" value="' + (cy ? esc(String(cy.amount).replace('.', ',')) : '') + '"><select id="cSt"><option value="provisional"' + (cy && cy.status === 'definitivo' ? '' : ' selected') + '>Provisional</option><option value="definitivo"' + (cy && cy.status === 'definitivo' ? ' selected' : '') + '>Definitivo</option></select></div>'
+    /* v46.5: arriba, cómo va el IVA del trimestre en curso (a ingresar o a compensar) según lo registrado hasta hoy. */
+    var nowQ = fiscalQuarter(today()); if (nowQ < '2027-T1') nowQ = '2027-T1';
+    var cq = t.filter(function (x) { return x.quarter === nowQ; })[0] || { quarter: nowQ, ivaRep: 0, ivaSop: 0, carryIn: cy ? cy.amount : 0, ivaToPay: 0, carryOut: cy ? cy.amount : 0, ivaPaid: 0 };
+    var res = Math.round(((Number(cq.ivaRep) || 0) - (Number(cq.ivaSop) || 0) - (Number(cq.carryIn) || 0)) * 100) / 100, toPay = Math.max(0, res), toComp = Math.max(0, -res), qn = Number(String(nowQ).slice(-1)), qy = Number(String(nowQ).slice(0, 4));
+    var dl = qn === 4 ? '30/01/' + (qy + 1) : '20/' + ['04', '07', '10'][qn - 1] + '/' + qy;
+    html += '<div class="acard"><div class="top1"><div><div class="ttl">IVA del trimestre en curso · ' + esc(nowQ) + ' <span class="pill ' + (cq.closed ? 'rev">Cerrado' : 'pend">Provisional') + '</span></div>'
+      + '<div class="sub2">Con lo registrado hasta hoy · se declara hasta el ' + dl + '</div></div>'
+      + '<div class="amt" style="color:' + (toPay > 0 ? 'var(--danger)' : 'var(--ok)') + '">' + (toPay > 0 ? 'A ingresar ' + fmt(toPay) : (toComp > 0 ? 'A compensar ' + fmt(toComp) : 'Sin saldo · 0,00')) + ' €</div></div>'
+      + '<div class="qrow"><span>IVA repercutido (facturas emitidas)</span><span></span><span class="n">' + fmt(cq.ivaRep) + ' €</span></div>'
+      + '<div class="qrow"><span>IVA soportado deducible (gastos)</span><span></span><span class="n">− ' + fmt(cq.ivaSop) + ' €</span></div>'
+      + '<div class="qrow"><span>Saldo a compensar del trimestre anterior</span><span></span><span class="n">− ' + fmt(cq.carryIn) + ' €</span></div>'
+      + (Number(cq.ivaPaid) ? '<div class="qrow"><span>IVA ya ingresado de este trimestre</span><span></span><span class="n">' + fmt(cq.ivaPaid) + ' €</span></div>' : '')
+      + '<details class="more2" style="margin:10px 0 0"><summary>Saldo que viene de 2026: ' + (cy ? fmt(cy.amount) + ' € · ' + (cy.status === 'definitivo' ? 'definitivo' : 'provisional') : 'sin anotar') + '</summary>'
+      + (cy && cy.note ? '<p class="muted small" style="margin:8px 0 0">' + esc(cy.note) + (cy.at ? ' (anotado el ' + esc(dmy(cy.at)) + ')' : '') + '</p>' : '')
+      + '<div class="frm"><div class="row"><input id="cAmt" type="text" inputmode="decimal" placeholder="Importe (€)" value="' + (cy ? esc(String(cy.amount).replace('.', ',')) : '') + '"><select id="cSt"><option value="provisional"' + (cy && cy.status === 'definitivo' ? '' : ' selected') + '>Provisional</option><option value="definitivo"' + (cy && cy.status === 'definitivo' ? ' selected' : '') + '>Definitivo</option></select></div>'
       + '<input id="cNote" type="text" placeholder="Nota (ej. según el modelo 303 del 4T)"><p class="muted small" style="margin:0">«Provisional» si la cifra aún puede cambiar; «Definitivo» si ya está presentada.</p><button id="cGo" class="abtn go" type="button">Guardar saldo</button><div id="cMsg" class="msg"></div></div></details></div>';
     t.forEach(function (x) {
       var mov = x.facturasEmitidas || x.ivaSop || x.irpf || x.ivaPaid || x.irpfPaid;
