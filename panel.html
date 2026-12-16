@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2F5258">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Panel · Administración SCOTT-ISB</title>
+  <link rel="icon" href="assets/icon-192.png">
+  <link rel="stylesheet" href="styles.css?v=47">
+  <link rel="stylesheet" href="admin.css?v=47">
+  <link rel="stylesheet" href="panel.css?v=47">
+</head>
+<body class="panel">
+  <!-- Iconos de línea propios (SVG), sin librerías externas -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-inicio" viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10.5V20h13v-9.5"/><path d="M10 20v-5h4v5"/></symbol>
+      <symbol id="i-tablero" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="9" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="5" rx="1.5"/><rect x="13.5" y="11.5" width="7" height="9" rx="1.5"/><rect x="3.5" y="15.5" width="7" height="5" rx="1.5"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></symbol>
+      <symbol id="i-bandeja" viewBox="0 0 24 24"><path d="M5.5 5.5h13l2 7v6a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1v-6z"/><path d="M3.5 12.5h5l1.5 2.5h4l1.5-2.5h5"/></symbol>
+      <symbol id="i-euro" viewBox="0 0 24 24"><path d="M17.5 6.8A6.5 6.5 0 0 0 7 12a6.5 6.5 0 0 0 10.5 5.2"/><path d="M4 10.5h9M4 13.5h9"/></symbol>
+      <symbol id="i-documentos" viewBox="0 0 24 24"><path d="M7.5 3.5H14l5 5V19a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M14 3.5V9h5M9 13h6M9 16.5h6"/></symbol>
+      <symbol id="i-tabla" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></symbol>
+      <symbol id="i-porcentaje" viewBox="0 0 24 24"><path d="M18 6 6 18"/><circle cx="7.5" cy="7.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/></symbol>
+      <symbol id="i-puntos" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></symbol>
+      <symbol id="i-salir" viewBox="0 0 24 24"><path d="M10 4H6a1.5 1.5 0 0 0-1.5 1.5v13A1.5 1.5 0 0 0 6 20h4"/><path d="m14 8 4 4-4 4M18 12H9"/></symbol>
+      <symbol id="i-campana" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol>
+      <symbol id="i-actualizar" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 4v4.5h-4.5"/></symbol>
+      <symbol id="i-subir" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4.5 19.5h15"/></symbol>
+      <symbol id="i-banco" viewBox="0 0 24 24"><path d="M3.5 9.5 12 4.5l8.5 5"/><path d="M5.5 9.5v8M10 9.5v8M14 9.5v8M18.5 9.5v8M3.5 17.5h17M3.5 20h17"/></symbol>
+      <symbol id="i-factura" viewBox="0 0 24 24"><path d="M6 3.5h12v17l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5-2 1.5z"/><path d="M9 8h6M9 11.5h6M9 15h3"/></symbol>
+      <symbol id="i-aviso" viewBox="0 0 24 24"><path d="M12 4 2.5 20h19z"/><path d="M12 10v4.5M12 17.5v.5"/></symbol>
+      <symbol id="i-calendario" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3.5v3M16 3.5v3"/></symbol>
+      <symbol id="i-firmar" viewBox="0 0 24 24"><path d="M4 20c4-1 6-2 8.5-4.5L19 9a2.1 2.1 0 0 0-3-3l-6.5 6.5C7 15 6 17 5 20z"/><path d="m13 8 3 3"/></symbol>
+      <symbol id="i-usuario" viewBox="0 0 24 24"><circle cx="12" cy="9" r="3.5"/><path d="M5 19.5c0-3.5 3-6 7-6s7 2.5 7 6"/></symbol>
+      <symbol id="i-der" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- Acceso (mismos identificadores que admin.html: los usa admin.js) -->
+  <div id="loginView" class="acceso-fondo">
+    <section class="acceso-caja" aria-labelledby="acceso-titulo">
+      <span class="logo-acceso"><img src="assets/logo-blanco.png" alt="SCOTT ISB Off Road"></span>
+      <h1 id="acceso-titulo">Administración del equipo</h1>
+      <p class="peq">Escribe tu correo de gestor y recibirás un código de acceso de 6 cifras.</p>
+      <div id="lgEmailBox">
+        <label class="sub" for="lgEmail">Correo</label>
+        <input id="lgEmail" type="email" autocomplete="email" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="nombre@correo.com">
+        <button id="lgSend" class="btn primary" type="button">Enviarme un código</button>
+      </div>
+      <div id="lgCodeBox" hidden>
+        <p id="lgSent" class="muted small" style="margin:0 0 6px"></p>
+        <label class="sub" for="lgCode">Código recibido por correo</label>
+        <input id="lgCode" class="lgcode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" placeholder="000000">
+        <label class="check"><input id="remember" type="checkbox"> Recordar este dispositivo 7 días (no en ordenadores compartidos)</label>
+        <button id="loginBtn" class="btn primary" type="button">Entrar</button>
+        <div class="lglinks"><button id="lgResend" class="abtn link" type="button">Reenviar código</button><button id="lgChange" class="abtn link" type="button">Cambiar de correo</button></div>
+      </div>
+      <p id="loginError" class="error" hidden></p>
+      <details id="lgKeyBox" class="lgkey">
+        <summary>Usar la clave de emergencia</summary>
+        <p class="muted small" style="margin:8px 0 0">Solo si el correo no funciona.</p>
+        <label class="sub" for="key">Clave</label>
+        <input id="key" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="XXXXX-XXXXX-XXXXX">
+        <button id="keyBtn" class="btn" type="button" style="margin-top:12px;width:100%">Entrar con la clave</button>
+      </details>
+      <p class="acceso-nota">¿Prefieres la administración clásica? <a id="enlaceClasico" href="admin.html?clasico=1">Abrir admin.html</a></p>
+    </section>
+  </div>
+
+  <!-- Panel -->
+  <div id="appView" class="app" hidden>
+    <aside class="lateral">
+      <a class="logo-lat" href="#inicio" aria-label="Inicio"><img src="assets/logo-blanco.png" alt=""></a>
+      <nav id="tabs" aria-label="Apartados" hidden>
+        <a href="#inicio" id="menuInicio" class="activa"><svg class="ico"><use href="#i-inicio"/></svg><span class="texto">Inicio</span><span class="insignia" id="insTotal"></span></a>
+        <button class="tab" data-tab="pan" type="button"><svg class="ico"><use href="#i-tablero"/></svg><span class="texto">Panel</span></button>
+        <button class="tab" data-tab="rev" type="button"><svg class="ico"><use href="#i-check"/></svg><span class="texto">Revisar</span><span class="insignia" data-de="nRev"></span><span id="nRev" class="cont"></span></button>
+        <button class="tab" data-tab="bj" type="button" hidden><svg class="ico"><use href="#i-bandeja"/></svg><span class="texto">Bandeja</span><span class="insignia" data-de="nBj"></span><span id="nBj" class="cont"></span></button>
+        <button class="tab" data-tab="liq" type="button"><svg class="ico"><use href="#i-euro"/></svg><span class="texto">Liquidar</span></button>
+        <button class="tab" data-tab="doc" type="button" hidden><svg class="ico"><use href="#i-documentos"/></svg><span class="texto">Documentación</span><span class="insignia" data-de="nDoc"></span><span id="nDoc" class="cont"></span></button>
+        <button class="tab" data-tab="his" type="button"><svg class="ico"><use href="#i-tabla"/></svg><span class="texto">Histórico</span></button>
+        <button class="tab" data-tab="imp" type="button"><svg class="ico"><use href="#i-porcentaje"/></svg><span class="texto">Impuestos</span></button>
+        <button class="tab" data-tab="mas" type="button"><svg class="ico"><use href="#i-puntos"/></svg><span class="texto">Más</span></button>
+      </nav>
+      <nav class="pie-menu" aria-label="Sesión">
+        <button type="button" id="logout" hidden><svg class="ico"><use href="#i-salir"/></svg><span class="texto">Salir</span></button>
+        <div class="version" id="version"></div>
+      </nav>
+    </aside>
+
+    <div class="principal">
+      <header class="superior">
+        <div class="empresa"><span>SCOTT-ISB 2027</span><small>Administración</small></div>
+        <span id="dataState" class="dstate" hidden></span>
+        <div class="hueco"></div>
+        <button class="btn-icono redondo" id="btnCampana" aria-label="Pendientes de atender" title="Pendientes de atender" type="button"><svg class="ico"><use href="#i-campana"/></svg><span class="insignia" id="insCampana"></span></button>
+        <button class="btn-icono texto-oculto" id="btnRecargar" title="Volver a cargar los datos" type="button"><svg class="ico"><use href="#i-actualizar"/></svg><span>Actualizar</span></button>
+        <span class="btn-icono quien" id="quien" title="Tu sesión"><span class="avatar" id="avatar"></span><span class="nombre" id="quienNombre"></span></span>
+      </header>
+
+      <main class="contenido" id="contenido">
+        <section id="tab-ini" aria-label="Inicio"></section>
+        <div id="tab-pan" hidden></div>
+        <div id="tab-rev" hidden></div>
+        <div id="tab-bj" hidden></div>
+        <div id="tab-liq" hidden></div>
+        <div id="tab-his" hidden></div>
+        <div id="tab-imp" hidden></div>
+        <div id="tab-mas" hidden></div>
+        <div id="tab-doc" hidden></div>
+      </main>
+    </div>
+  </div>
+
+  <div id="fix" class="fixwrap" hidden><div class="fixbox" role="dialog" aria-modal="true" aria-labelledby="fixTitle"><h2 id="fixTitle" style="margin:0 0 6px">Corregir gasto</h2><div id="fixBody"></div></div></div>
+  <div id="viewer" class="vwwrap" hidden><div class="vwbox" role="dialog" aria-label="Justificante"></div></div>
+  <div id="busy" class="busy" hidden><div class="spin"></div><p id="busyText">Un momento…</p></div>
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="config.js"></script>
+  <script src="admin.js?v=47"></script>
+  <script src="panel.js?v=47"></script>
+</body>
+</html>

@@ -155,6 +155,7 @@
   function renderSmart() {
     Object.keys(RENDER).forEach(function (t) { if (editingIn('tab-' + t)) state.defer[t] = true; else { state.defer[t] = false; RENDER[t](); } });
     if (state.tab === 'his' && state.hist) drawHis();
+    try { document.dispatchEvent(new CustomEvent('admin:data')); } catch (e) {}
   }
   /** force = al cambiar de pestaña: se dibuja lo pospuesto aunque el campo aún tenga el foco (la pestaña deja de verse). */
   function flushDeferred(force) { if (!state.rep) return; Object.keys(state.defer).forEach(function (t) { if (state.defer[t] && (force || !editingIn('tab-' + t))) { state.defer[t] = false; RENDER[t](); } }); }
@@ -180,6 +181,7 @@
     if (t === 'his') loadHist();
     if (t === 'bj') loadBj();
     if (t === 'doc') loadDoc();
+    try { document.dispatchEvent(new CustomEvent('admin:tab', { detail: t })); } catch (e) {}
   }
   /* Cambio de ancho (375 → 1440 px o al revés): se vuelve a dibujar con la otra disposición. */
   function onWide(m) {
@@ -1654,7 +1656,7 @@
   function dmy(iso) { return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : ''; }
   function loadDoc() {
     var box = $('tab-doc'); if (!state.doc) box.innerHTML = '<p class="empty">Cargando la documentación…</p>';
-    api({ action: 'adminDocs' }).then(function (r) { if (!r || !r.ok) { box.innerHTML = '<p class="empty">' + esc(srvErr(r, 'No se pudo cargar')) + '</p>'; return; } state.doc = r; renderDoc(); })
+    api({ action: 'adminDocs' }).then(function (r) { if (!r || !r.ok) { box.innerHTML = '<p class="empty">' + esc(srvErr(r, 'No se pudo cargar')) + '</p>'; return; } state.doc = r; renderDoc(); try { document.dispatchEvent(new CustomEvent('admin:data')); } catch (e) {} })
       .catch(function () { if (!state.doc) box.innerHTML = '<p class="empty">No se pudo conectar.</p>'; });
   }
   function docPending(p) { return p.items.filter(function (i) { return i.required && /falta|antigua|caducado/.test(i.state); }).length; }
@@ -1890,7 +1892,7 @@
       });
     });
   }
-  function renderAll() { state.frow = ''; renderPan(); renderRev(); if (!state.wide) renderLiq(); else $('tab-liq').innerHTML = '<p class="empty">En pantalla ancha, la liquidación está en la columna derecha de Revisar.</p>'; renderImp(); renderMas(); if (state.tab !== 'bj') state.bj = null; paintBjTab(); if (state.tab === 'bj') renderBj(); if (state.tab === 'his') loadHist(); }
+  function renderAll() { state.frow = ''; renderPan(); renderRev(); if (!state.wide) renderLiq(); else $('tab-liq').innerHTML = '<p class="empty">En pantalla ancha, la liquidación está en la columna derecha de Revisar.</p>'; renderImp(); renderMas(); if (state.tab !== 'bj') state.bj = null; paintBjTab(); if (state.tab === 'bj') renderBj(); if (state.tab === 'his') loadHist(); try { document.dispatchEvent(new CustomEvent('admin:data')); } catch (e) {} }
 
   /* ---------- teclado (solo escritorio) ---------- */
   function isTyping(t) { return !!(t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || (t.tagName === 'INPUT' && ['checkbox', 'radio', 'button', 'file', 'range'].indexOf(t.type) < 0))); }
@@ -2235,4 +2237,6 @@
   try { sessionStorage.removeItem('ga.k'); localStorage.removeItem('ga.k'); } catch (e) {}
   var saved = '', savedLocal = false; try { saved = sessionStorage.getItem('ga.s') || ''; if (!saved) { saved = localStorage.getItem('ga.s') || ''; savedLocal = !!saved; } state.sinfo = JSON.parse(sessionStorage.getItem('ga.si') || localStorage.getItem('ga.si') || 'null'); } catch (e) {}
   if (MOCK) { state.sinfo = { email: 'demo@ejemplo.es', via: 'codigo', expires: '' }; login('demo', false, true); } else if (saved) login(saved, savedLocal, true);
+  /* v47: el panel nuevo (panel.html) reutiliza este archivo y necesita leer el estado y algunas funciones. */
+  window.ADMIN = { state: state, selectTab: selectTab, reload: reload, refreshBg: refreshBg, budgetDev: budgetDev, readyOf: readyOf, docPending: docPending, loadDoc: loadDoc, curQuarter: curQuarter, fmt: fmt, esc: esc, plural: plural, daysText: daysText, normKey: normKey, r2: r2, logout: logout };
 })();

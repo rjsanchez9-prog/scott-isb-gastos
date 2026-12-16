@@ -12,17 +12,17 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-180.png">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=47">
 </head>
 <body>
   <header class="top">
     <img class="logo" src="assets/logo-blanco.png" alt="SCOTT ISB Off Road">
     <div class="top-title"><span class="ttl">Gastos 2027</span><button id="queueChip" class="qchip" type="button" hidden aria-expanded="false" aria-controls="queueBanner"></button><button id="logout" type="button" hidden>Salir</button></div>
   </header>
-  <nav id="tabs" class="tabs" hidden>
-    <button id="tabUpload" class="tab active" type="button">Subir gasto</button>
-    <button id="tabMine" class="tab" type="button">Mis gastos</button>
-    <button id="tabDocs" class="tab" type="button" hidden>Documentos<i id="docsBadge" class="tbadge" hidden></i></button>
+  <nav id="tabs" class="tabs" hidden aria-label="Apartados">
+    <button id="tabUpload" class="tab active" type="button"><svg class="tic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h3l1.5-2.5h7L17 8.5h3v10H4z"/><circle cx="12" cy="13.5" r="3"/></svg><span>Subir gasto</span></button>
+    <button id="tabMine" class="tab" type="button"><svg class="tic" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 6.8A6.5 6.5 0 0 0 7 12a6.5 6.5 0 0 0 10.5 5.2"/><path d="M4 10.5h9M4 13.5h9"/></svg><span>Mis gastos</span></button>
+    <button id="tabDocs" class="tab" type="button" hidden><svg class="tic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 3.5H14l5 5V19a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M14 3.5V9h5M9 13h6M9 16.5h6"/></svg><span>Documentos</span><i id="docsBadge" class="tbadge" hidden></i></button>
   </nav>
 
   <main>
@@ -303,6 +303,6 @@
 
   <script src="config.js"></script>
   <script src="scan.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=47"></script>
 </body>
 </html>
