@@ -1676,10 +1676,11 @@
       + '<button class="abtn go" type="button" id="dPack" style="margin-top:12px">Descargar ZIP</button><div id="dPackMsg" class="msg"></div></div>';
     h += '<div class="sec"><span>Nuevo documento para firmar</span></div><div class="acard"><p class="muted small" style="margin:0 0 8px">Acta de entrega de material o un contrato / convenio en PDF. Lo firma la persona en la app y después el club.</p>'
       + '<label class="sub">Persona</label><select id="dNP">' + d.people.map(function (p) { return '<option>' + esc(p.name) + '</option>'; }).join('') + '</select>'
-      + '<label class="sub" style="margin-top:8px">Tipo</label><select id="dNT"><option value="material">Acta de entrega de material</option><option value="contrato">Contrato o convenio (PDF)</option></select>'
+      + '<label class="sub" style="margin-top:8px">Tipo</label><select id="dNT"><option value="material">Acta de entrega de material</option><option value="contrato">Contrato o convenio (PDF) para firmar en la app</option><option value="firmado">Contrato ya firmado (subir PDF o foto)</option></select>'
       + '<div id="dNMat"><p class="sub" style="margin-top:8px">Material (nombre · unidades · nº de serie o talla)</p><div id="dItems"></div><button class="abtn link xs" type="button" id="dAddItem">+ Añadir línea</button></div>'
-      + '<div id="dNCon" hidden><label class="sub" style="margin-top:8px">Título</label><input id="dNTit" placeholder="Convenio de colaboración 2027"><label class="sub" style="margin-top:8px">PDF del contrato</label><input id="dNFile" type="file" accept="application/pdf"></div>'
-      + '<label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:14px"><input type="checkbox" id="dNMail" checked> Avisarle por correo</label>'
+      + '<div id="dNCon" hidden><label class="sub" style="margin-top:8px">Título</label><input id="dNTit" type="text" placeholder="Convenio de colaboración 2027"><label class="sub" style="margin-top:8px" id="dNFileL">PDF del contrato</label><input id="dNFile" type="file" accept="application/pdf">'
+      + '<div id="dNSig" hidden><label class="sub" style="margin-top:8px">Fecha de firma (opcional)</label><input id="dNDate" type="date"><p class="muted small" style="margin:6px 0 0">Se guarda en su expediente como <b>firmado</b>, sin pedirle nada ni enviarle correos. Solo para contratos que ya tengan la firma de las dos partes.</p></div></div>'
+      + '<label id="dNMailL" style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:14px"><input type="checkbox" id="dNMail" checked> Avisarle por correo</label>'
       + '<button class="abtn go" type="button" id="dNew" style="margin-top:10px">Crear documento</button><div id="dNewMsg" class="msg"></div></div>';
     var riders = d.people.filter(function (p) { return p.role === 'corredor'; });
     h += '<div class="sec"><span>Corredores</span></div><div class="acard"><p class="muted small" style="margin:0 0 8px">El staff sale de la lista de la app de gastos. Aquí das de alta a los corredores: entran en la app con su correo y un PIN, y solo ven «Documentos».</p>'
@@ -1745,18 +1746,29 @@
         .catch(function () { busy(false); msg('dPackMsg', 'No se pudo conectar', false); });
     };
     docItemRow(); $('dAddItem').onclick = docItemRow;
-    $('dNT').onchange = function () { var m = $('dNT').value === 'material'; $('dNMat').hidden = !m; $('dNCon').hidden = m; };
+    $('dNT').onchange = function () {
+      var t = $('dNT').value, m = t === 'material', sg = t === 'firmado';
+      $('dNMat').hidden = !m; $('dNCon').hidden = m; $('dNSig').hidden = !sg; $('dNMailL').hidden = sg;
+      $('dNFile').accept = sg ? 'application/pdf,image/jpeg,image/png' : 'application/pdf'; $('dNFileL').textContent = sg ? 'Contrato firmado (PDF o foto)' : 'PDF del contrato';
+      $('dNew').textContent = sg ? 'Guardar como firmado' : 'Crear documento';
+    };
     $('dNew').onclick = function () {
-      var body = { action: 'adminDocCreate', person: $('dNP').value, docId: $('dNT').value, notify: $('dNMail').checked };
+      var signed = $('dNT').value === 'firmado';
+      var body = { action: 'adminDocCreate', person: $('dNP').value, docId: signed ? 'contrato' : $('dNT').value, notify: !signed && $('dNMail').checked };
+      if (signed) { body.signed = true; body.signedOn = $('dNDate').value || ''; }
       var go = function () { act(body, null, 'dNewMsg').then(function (r) { if (r) toast('Documento creado. ' + (body.notify ? 'Le hemos avisado por correo.' : '')); }); };
       if (body.docId === 'material') {
         body.items = Array.prototype.map.call(document.querySelectorAll('#dItems .ditem'), function (x) { return { item: x.querySelector('.diN').value.trim(), units: Number(x.querySelector('.diU').value) || 1, ref: x.querySelector('.diR').value.trim() }; }).filter(function (x) { return x.item; });
         if (!body.items.length) return msg('dNewMsg', 'Añade al menos un material', false);
         return go();
       }
-      var f = $('dNFile').files && $('dNFile').files[0]; if (!f) return msg('dNewMsg', 'Elige el PDF', false);
-      if (f.size > 9.5 * 1048576) return msg('dNewMsg', 'El PDF ocupa demasiado (máx. 10 MB)', false);
-      var rd = new FileReader(); rd.onload = function () { body.title = $('dNTit').value.trim(); body.file = { name: f.name, mime: 'application/pdf', base64: String(rd.result).split(',')[1] }; go(); }; rd.readAsDataURL(f);
+      var f = $('dNFile').files && $('dNFile').files[0]; if (!f) return msg('dNewMsg', signed ? 'Elige el archivo del contrato firmado' : 'Elige el PDF', false);
+      if (f.size > 9.5 * 1048576) return msg('dNewMsg', 'El archivo ocupa demasiado (máx. 10 MB)', false);
+      var fm = /\.pdf$/i.test(f.name) ? 'application/pdf' : (f.type || '');
+      if (signed && ['application/pdf', 'image/jpeg', 'image/png'].indexOf(fm) < 0) return msg('dNewMsg', 'Solo PDF, JPG o PNG', false);
+      if (signed && $('dNTit').value.trim().length < 3) return msg('dNewMsg', 'Escribe el título del contrato', false);
+      if (signed) go = function () { act(body, null, 'dNewMsg').then(function (r) { if (r) { toast('Contrato guardado como firmado en el expediente de ' + body.person); $('dNFile').value = ''; } }); };
+      var rd = new FileReader(); rd.onload = function () { body.title = $('dNTit').value.trim(); body.file = { name: f.name, mime: signed ? fm : 'application/pdf', base64: String(rd.result).split(',')[1] }; go(); }; rd.readAsDataURL(f);
     };
     $('dRAdd').onclick = function () { var n = $('dRN').value.trim(), e = $('dRE').value.trim(); if (n.length < 3) return msg('dRMsg', 'Escribe nombre y apellidos', false); act({ action: 'adminRiders', op: 'add', name: n, email: e }, null, 'dRMsg').then(function (r) { if (r) { state.acc = r.team; loadDoc(); toast(n + ' dado de alta'); } }); };
     Array.prototype.forEach.call(document.querySelectorAll('[data-rdel]'), function (b) { b.onclick = function () { var n = b.dataset.rdel; if (confirm('¿Dar de baja a ' + n + '? Ya no podrá entrar en la app; su documentación se conserva.')) act({ action: 'adminRiders', op: 'remove', name: n }, null, 'dRMsg').then(function (r) { if (r) { state.acc = r.team; loadDoc(); toast(n + ' dado de baja'); } }); }; });
@@ -2081,7 +2093,7 @@
       if (b.action === 'adminDocFile') return ok({ name: 'ejemplo.svg', mime: 'image/svg+xml', base64: btoa('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="380"><rect width="600" height="380" fill="#dde"/><text x="40" y="200" font-size="40">DOCUMENTO DE EJEMPLO</text></svg>') });
       if (b.action === 'adminDocPack') return ok({ name: 'Documentacion SCOTT-ISB demo.zip', base64: btoa('demo'), n: b.people.length * b.docs.length });
       if (b.action === 'adminClubSign') { if (b.sendCode) return ok({ sent: true }); if (b.code !== '111111') return bad('Código incorrecto (modo demo: 111111)'); var sn = 0; MD.people.forEach(function (p) { p.items.forEach(function (i) { if (b.recIds.indexOf(i.recId) >= 0) { i.state = 'ok'; sn++; } }); }); var dr1 = dout(); dr1.signedNow = sn; return ok(dr1); }
-      if (b.action === 'adminDocCreate') { var pp = MD.people.filter(function (p) { return p.name === b.person; })[0]; pp.items.push({ kind: 'sign', id: b.docId, title: b.docId === 'material' ? 'Acta de entrega de material · hoy' : (b.title || 'Contrato'), state: 'falta', required: true, recId: 'F-' + Date.now() }); var dr2 = dout(); dr2.created = 'F-1'; return ok(dr2); }
+      if (b.action === 'adminDocCreate') { var pp = MD.people.filter(function (p) { return p.name === b.person; })[0]; pp.items.push({ kind: 'sign', id: b.docId, title: b.docId === 'material' ? 'Acta de entrega de material · hoy' : (b.title || 'Contrato'), state: b.signed ? 'ok' : 'falta', date: b.signed ? '2026-12-16' : '', required: true, recId: 'F-' + Date.now() }); var dr2 = dout(); dr2.created = 'F-1'; return ok(dr2); }
       if (b.action === 'adminRiders') { if (b.op === 'add') MD.people.push({ name: b.name, role: 'corredor', email: b.email, items: [] }); else MD.people = MD.people.filter(function (p) { return p.name !== b.name; }); var dr3 = dout(); dr3.team = []; return ok(dr3); }
       return ok(dout());
     }
