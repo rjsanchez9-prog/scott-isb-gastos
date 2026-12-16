@@ -103,6 +103,9 @@ body.noscroll{overflow:hidden}
 .crop-bar{padding:8px 16px 14px;display:flex;flex-direction:column;gap:8px}
 .crop-bar .btn{min-height:48px}
 .crop-bar .btn.primary{margin-top:0}
+/* v47.2: la pantalla de encuadre sigue en fondo negro; texto y botones claros para que se lean */
+.crop{color:#F2F6F6}.crop-hint,.crop .muted{color:#B9C8CA}
+.crop-bar .btn:not(.primary){color:#F2F6F6;border-color:#8DBBC2;background:rgba(141,187,194,.10)}
 
 /* teselas de concepto y filtros de «Mis gastos» */
 .ctiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
