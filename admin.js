@@ -1694,6 +1694,10 @@
       + '<label id="dNMailL" style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:14px"><input type="checkbox" id="dNMail" checked> Avisarle por correo</label>'
       + '<button class="abtn go" type="button" id="dNew" style="margin-top:10px">Crear documento</button><div id="dNewMsg" class="msg"></div></div>';
     var riders = d.people.filter(function (p) { return p.role === 'corredor'; });
+    h += '<div class="sec"><span>Subir un documento de otra persona</span></div><div class="acard"><p class="muted small" style="margin:0 0 8px">Si alguien te pasa su DNI, licencia, etc., lo subes tú a su expediente. Las fotos se reducen solas; recórtalas antes para que solo se vea el documento.</p>'
+      + '<label class="sub">Persona</label><select id="dUP">' + d.people.map(function (p) { return '<option>' + esc(p.name) + '</option>'; }).join('') + '</select>'
+      + '<label class="sub" style="margin-top:8px">Documento</label><select id="dUD"></select><div id="dUF"></div>'
+      + '<button class="abtn go" type="button" id="dUSave" style="margin-top:10px">Guardar en su expediente</button><div id="dUMsg" class="msg"></div></div>';
     h += '<div class="sec"><span>Corredores</span></div><div class="acard"><p class="muted small" style="margin:0 0 8px">El staff sale de la lista de la app de gastos. Aquí das de alta a los corredores: entran en la app con su correo y un PIN, y solo ven «Documentos».</p>'
       + (riders.length ? riders.map(function (p) { return '<div class="qrow acc"><span><b>' + esc(p.name) + '</b><br><span class="muted small">' + esc(p.expenses ? 'También apunta gastos' : (p.email || 'sin correo')) + '</span></span><span></span><span>' + (p.expenses ? '<button class="abtn link xs" type="button" data-rrole="staff" data-rn="' + esc(p.name) + '">Volver a staff</button>' : '<button class="abtn link xs" type="button" data-rdel="' + esc(p.name) + '">Dar de baja</button>') + '</span></div>'; }).join('') : '<p class="muted small">Todavía no hay corredores.</p>')
       + (d.people.some(function (p) { return p.role === 'staff'; }) ? '<p class="sub" style="margin-top:12px">¿Alguien del staff también corre?</p><div class="ditem" style="grid-template-columns:1fr auto"><select id="dRS">' + d.people.filter(function (p) { return p.role === 'staff'; }).map(function (p) { return '<option>' + esc(p.name) + '</option>'; }).join('') + '</select><button class="abtn" type="button" id="dRSet">Pasar a corredor</button></div><p class="muted small" style="margin:4px 0 0">Se le piden los documentos de corredor y sigue pudiendo apuntar gastos.</p>' : '')
@@ -1781,6 +1785,31 @@
       if (signed && $('dNTit').value.trim().length < 3) return msg('dNewMsg', 'Escribe el título del contrato', false);
       if (signed) go = function () { act(body, null, 'dNewMsg').then(function (r) { if (r) { toast('Contrato guardado como firmado en el expediente de ' + body.person); $('dNFile').value = ''; } }); };
       var rd = new FileReader(); rd.onload = function () { body.title = $('dNTit').value.trim(); body.file = { name: f.name, mime: signed ? fm : 'application/pdf', base64: String(rd.result).split(',')[1] }; go(); }; rd.readAsDataURL(f);
+    };
+    var upParts = [], upItems = function () { var p = d.people.filter(function (x) { return x.name === $('dUP').value; })[0]; return p ? p.items.filter(function (i) { return i.kind === 'up'; }) : []; };
+    var upFields = function () {
+      var i = upItems().filter(function (x) { return x.id === $('dUD').value; })[0]; upParts = []; if (!i) { $('dUF').innerHTML = ''; return; }
+      $('dUF').innerHTML = (i.date ? '<p class="muted small" style="margin:6px 0 0">Ya tiene uno subido el ' + dmy(i.date) + (i.expires ? ' (caduca el ' + dmy(i.expires) + ')' : '') + '; el anterior quedará como sustituido.</p>' : '')
+        + (i.sides || ['Archivo']).map(function (sd, n) { return '<label class="sub" style="margin-top:8px">' + esc(sd) + '</label><input type="file" class="dUFile" data-n="' + n + '" accept="image/*,application/pdf">'; }).join('')
+        + (i.needsDate ? '<label class="sub" style="margin-top:8px">Fecha de caducidad (la que pone el documento)</label><input type="date" id="dUExp">' : '');
+      Array.prototype.forEach.call(document.querySelectorAll('.dUFile'), function (inp) { inp.onchange = function () { var f = inp.files && inp.files[0], n = Number(inp.dataset.n); upParts[n] = f ? upPart(f) : null; }; });
+    };
+    var upPart = function (f) {
+      var rd = function (bl) { return new Promise(function (ok, ko) { var r = new FileReader(); r.onload = function () { ok(String(r.result).split(',')[1] || ''); }; r.onerror = ko; r.readAsDataURL(bl); }); };
+      if (/pdf$/i.test(f.type) || /\.pdf$/i.test(f.name)) return f.size > 7.5 * 1048576 ? Promise.reject(new Error('El PDF ocupa más de 7,5 MB')) : rd(f).then(function (b) { return { mime: 'application/pdf', name: f.name, base64: b }; });
+      return new Promise(function (ok, ko) { var u = URL.createObjectURL(f), im = new Image(); im.onload = function () { var k = Math.min(1, 2000 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(u); c.toBlob(function (bl) { bl ? rd(bl).then(function (b) { ok({ mime: 'image/jpeg', name: 'foto.jpg', base64: b }); }, ko) : ko(new Error('No se pudo leer la foto')); }, 'image/jpeg', 0.85); }; im.onerror = function () { ko(new Error('No se pudo leer la foto (prueba con JPG o PDF)')); }; im.src = u; });
+    };
+    var upDocs = function () { $('dUD').innerHTML = upItems().map(function (i) { return '<option value="' + esc(i.id) + '">' + esc(i.title) + (i.state === 'falta' ? (i.required ? ' · falta' : ' · opcional') : ' · ya subido') + '</option>'; }).join(''); upFields(); };
+    if (state.docUP && d.people.some(function (x) { return x.name === state.docUP; })) $('dUP').value = state.docUP;
+    $('dUP').onchange = function () { state.docUP = $('dUP').value; upDocs(); }; $('dUD').onchange = upFields; upDocs();
+    $('dUSave').onclick = function () {
+      var i = upItems().filter(function (x) { return x.id === $('dUD').value; })[0]; if (!i) return msg('dUMsg', 'Elige el documento', false);
+      var sides = i.sides || ['Archivo'];
+      for (var n = 0; n < sides.length; n++) if (!upParts[n]) return msg('dUMsg', 'Falta: ' + sides[n], false);
+      var exp = i.needsDate ? ($('dUExp').value || '') : ''; if (i.needsDate && !exp) return msg('dUMsg', 'Indica la fecha de caducidad', false);
+      var who = $('dUP').value; state.docUP = who; busy(true, 'Preparando…');
+      Promise.all(upParts.slice(0, sides.length)).then(function (files) { busy(false); return act({ action: 'adminDocUpload', person: who, docId: i.id, expires: exp, files: files }, null, 'dUMsg'); }, function (e) { busy(false); msg('dUMsg', (e && e.message) || 'No se pudo leer el archivo', false); return null; })
+        .then(function (r) { if (r) toast(i.title + ' guardado en el expediente de ' + who); });
     };
     $('dRAdd').onclick = function () { var n = $('dRN').value.trim(), e = $('dRE').value.trim(); if (n.length < 3) return msg('dRMsg', 'Escribe nombre y apellidos', false); act({ action: 'adminRiders', op: 'add', name: n, email: e }, null, 'dRMsg').then(function (r) { if (r) { state.acc = r.team; loadDoc(); toast(n + ' dado de alta'); } }); };
     var setRole = function (n, role) { act({ action: 'adminRiders', op: 'setRole', name: n, role: role }, null, 'dRMsg').then(function (r) { if (r) { state.acc = r.team; loadDoc(); toast(n + (role === 'corredor' ? ' pasa a corredor' : ' vuelve a staff')); } }); };
@@ -2094,7 +2123,7 @@
     if (/^adminDoc|^adminClubSign|^adminRiders/.test(b.action)) { // v46: documentación simulada (datos inventados)
       var MD = mock.docs = mock.docs || (function () {
         var it = function (k, id, t, st, req, extra) { return Object.assign({ kind: k, id: id, title: t, state: st, required: req, recId: st === 'falta' ? '' : 'R-' + id + Math.random().toString(36).slice(2, 6), nfiles: id === 'dni' ? 2 : 1 }, extra || {}); };
-        var base = function (role, a) { return [it('up', 'dni', 'DNI o NIE (las dos caras)', a[0], true, a[0] === 'ok' ? { expires: '2030-04-02' } : {}), it('up', 'foto', 'Foto tipo carné', a[1], true), it('up', 'licencia', 'Licencia federativa 2027', a[2], true, a[2] !== 'falta' ? { expires: a[2] === 'pronto' ? '2027-01-05' : '2027-12-31' } : {}),
+        var base = function (role, a) { return [it('up', 'dni', 'DNI o NIE (las dos caras)', a[0], true, a[0] === 'ok' ? { expires: '2030-04-02', sides: ['Anverso', 'Reverso'], needsDate: true } : { sides: ['Anverso', 'Reverso'], needsDate: true }), it('up', 'foto', 'Foto tipo carné', a[1], true), it('up', 'licencia', 'Licencia federativa 2027', a[2], true, a[2] !== 'falta' ? { expires: a[2] === 'pronto' ? '2027-01-05' : '2027-12-31' } : {}),
           role === 'corredor' ? it('up', 'apto', 'Certificado médico de aptitud', a[3], true) : it('up', 'cuenta', 'Certificado de titularidad de tu cuenta', a[3], true), it('up', 'pasaporte', 'Pasaporte', 'falta', false),
           it('sign', 'privacidad', 'Protección de datos personales', a[4], true, { date: '2026-12-14' }), it('sign', 'imagen', 'Consentimiento de uso de imagen', a[5], true, { date: '2026-12-14' })]; };
         var P = [['Persona A', 'staff', ['ok', 'ok', 'ok', 'ok', 'ok', 'ok']], ['Persona B', 'staff', ['ok', 'falta', 'pronto', 'falta', 'ok', 'falta']], ['Corredor C', 'corredor', ['falta', 'falta', 'falta', 'falta', 'falta', 'falta']], ['Corredora D', 'corredor', ['ok', 'ok', 'ok', 'ok', 'ok', 'ok']]];
@@ -2109,6 +2138,7 @@
       if (b.action === 'adminDocPack') return ok({ name: 'Documentacion SCOTT-ISB demo.zip', base64: btoa('demo'), n: b.people.length * b.docs.length });
       if (b.action === 'adminClubSign') { if (b.sendCode) return ok({ sent: true }); if (b.code !== '111111') return bad('Código incorrecto (modo demo: 111111)'); var sn = 0; MD.people.forEach(function (p) { p.items.forEach(function (i) { if (b.recIds.indexOf(i.recId) >= 0) { i.state = 'ok'; sn++; } }); }); var dr1 = dout(); dr1.signedNow = sn; return ok(dr1); }
       if (b.action === 'adminDocCreate') { var pp = MD.people.filter(function (p) { return p.name === b.person; })[0]; pp.items.push({ kind: 'sign', id: b.docId, title: b.docId === 'material' ? 'Acta de entrega de material · hoy' : (b.title || 'Contrato'), state: b.signed ? 'ok' : 'falta', date: b.signed ? '2026-12-16' : '', required: true, recId: 'F-' + Date.now() }); var dr2 = dout(); dr2.created = 'F-1'; return ok(dr2); }
+      if (b.action === 'adminDocUpload') { var pu = MD.people.filter(function (p) { return p.name === b.person; })[0], iu = pu && pu.items.filter(function (i) { return i.id === b.docId; })[0]; if (!iu) return bad('Documento no válido'); iu.state = 'ok'; iu.date = '2026-12-16'; iu.expires = b.expires || ''; var dr4 = dout(); dr4.saved = iu.title; return ok(dr4); }
       if (b.action === 'adminRiders') { if (b.op === 'setRole') MD.people.forEach(function (p) { if (p.name === b.name) { p.role = b.role; p.expenses = true; } }); else if (b.op === 'add') MD.people.push({ name: b.name, role: 'corredor', email: b.email, items: [] }); else MD.people = MD.people.filter(function (p) { return p.name !== b.name; }); var dr3 = dout(); dr3.team = []; return ok(dr3); }
       return ok(dout());
     }
