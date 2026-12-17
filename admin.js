@@ -101,7 +101,7 @@
     clearTimeout(state.idle); clearTimeout(state.idleWarn);
     if (state.key && !keepRemembered && !MOCK) api({ action: 'adminLogout', adminSession: state.key }); /* el servidor borra la sesión */
     state.sinfo = null; try { sessionStorage.removeItem('ga.si'); if (!keepRemembered) localStorage.removeItem('ga.si'); } catch (e) {}
-    state.key = ''; state.rep = null; state.hist = null; state.bj = null; state.rf = newF(); state.hf = newF(); state.sel = {}; state.frow = ''; state.defer = {}; closeFix(); closeViewer();
+    state.key = ''; state.rep = null; state.hist = null; state.bj = null; state.fac = null; state.facLoading = null; state.rf = newF(); state.hf = newF(); state.sel = {}; state.frow = ''; state.defer = {}; closeFix(); closeViewer();
     try { sessionStorage.removeItem('ga.s'); if (!keepRemembered) localStorage.removeItem('ga.s'); } catch (e) {}
     var aik = $('aiKey'); if (aik) aik.value = '';
     $('appView').hidden = true; $('tabs').hidden = true; $('logout').hidden = true; $('loginView').hidden = false; $('key').value = ''; $('lgCode').value = ''; lgStep(false); paintDataState();
@@ -174,13 +174,14 @@
     /* En pantalla ancha la liquidación vive en la columna derecha de Revisar. */
     if (t === 'liq' && state.wide) { selectTab('rev'); var rr = $('revRight'); if (rr) rr.scrollIntoView({ block: 'start' }); return; }
     flushDeferred(true);
-    state.tab = t; ['pan', 'rev', 'bj', 'liq', 'his', 'imp', 'mas', 'doc'].forEach(function (x) { $('tab-' + x).hidden = x !== t; });
+    state.tab = t; ['pan', 'rev', 'bj', 'liq', 'his', 'imp', 'mas', 'doc', 'fac'].forEach(function (x) { var el = $('tab-' + x); if (el) el.hidden = x !== t; }); /* tab-fac solo existe en panel.html */
     Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) { b.classList.toggle('active', b.dataset.tab === t); });
     var at = document.querySelector('.tab.active'); if (at && at.scrollIntoView) try { at.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
     window.scrollTo(0, 0); touch();
     if (t === 'his') loadHist();
     if (t === 'bj') loadBj();
     if (t === 'doc') loadDoc();
+    if (t === 'fac') { state.facLoading = loadFac(); if (state.fac) renderFac(); }
     try { document.dispatchEvent(new CustomEvent('admin:tab', { detail: t })); } catch (e) {}
   }
   /* Cambio de ancho (375 → 1440 px o al revés): se vuelve a dibujar con la otra disposición. */
@@ -844,7 +845,7 @@
   function vwBackdrop(e) { if (e.target === $('viewer')) closeViewer(); }
   function closeViewer() {
     var v = $('viewer'); if (!v || v.hidden) { state.viewer = null; return; }
-    v.hidden = true; document.body.classList.remove('viewer-open'); state.viewer = null; v.removeEventListener('click', vwBackdrop);
+    v.hidden = true; v.classList.remove('vwfac'); document.body.classList.remove('viewer-open'); state.viewer = null; v.removeEventListener('click', vwBackdrop);
     if (state.vwFrom && state.vwFrom.focus && document.body.contains(state.vwFrom)) try { state.vwFrom.focus(); } catch (e) {}
     state.vwFrom = null;
   }
@@ -866,6 +867,7 @@
     var n = state.bj ? state.bj.pending.length : (state.rep && state.rep.inbox ? Number(state.rep.inbox.pending) || 0 : 0);
     $('nBj').textContent = n ? '(' + n + ')' : '';
     if (!v40() && state.tab === 'bj') selectTab('rev');
+    var bf = document.querySelector('.tab[data-tab="fac"]'); if (bf) { bf.hidden = !v48(); if (bf.hidden && state.tab === 'fac') selectTab('pan'); }
   }
   function loadBj(quiet) {
     if (!v40()) return Promise.resolve();
@@ -1268,13 +1270,14 @@
   }
   function closeFix() {
     var wasOpen = !$('fix').hidden;
-    $('fix').hidden = true; document.body.classList.remove('modal');
+    $('fix').hidden = true; $('fix').classList.remove('ancho'); document.body.classList.remove('modal');
     if (wasOpen && state.fixFrom && state.fixFrom.focus && document.body.contains(state.fixFrom)) try { state.fixFrom.focus(); } catch (e) {}
     state.fixFrom = null;
   }
   /* Teclado en el cuadro: Esc cierra; Enter en un campo de texto pulsa el botón principal (el primero de .acts). */
   document.addEventListener('keydown', function (e) {
     if ($('fix').hidden) return;
+    if (!$('viewer').hidden) { if (e.key === 'Escape' || e.key === 'Esc') { e.preventDefault(); closeViewer(); } return; } /* v48: vista previa de la factura encima del formulario */
     if (e.key === 'Escape' || e.key === 'Esc') { e.preventDefault(); closeFix(); return; }
     if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT' && ['checkbox', 'file', 'radio'].indexOf(e.target.type) < 0 && $('fixBody').contains(e.target)) {
       var main = $('fixBody').querySelector('.acts button'); if (main) { e.preventDefault(); main.click(); }
@@ -1607,6 +1610,522 @@
         $('xMsg').className = 'msg good'; $('xMsg').innerHTML = 'Hecho: ' + esc(res.recibidas) + ' recibidas y ' + esc(res.emitidas) + ' emitidas. ' + (okUrl ? '<a target="_blank" rel="noopener" style="color:var(--brand-light)" href="' + esc(url) + '">Abrir la hoja</a>' : 'No se ha recibido el enlace de la hoja: búscala en la carpeta de Drive del equipo.');
       });
     });
+  }
+
+  /* ---------- v48: pestaña Facturar (facturas del club a los patrocinadores). Contrato con el servidor: gastos-backend/FACTURACION.md, apartado 4 ---------- */
+  function v48() { return !!(state.rep && Number(state.rep.version) >= 48); }
+  var FST = { 'Borrador': ['', 'Borrador'], 'Emitida': ['local', 'Emitida'], 'Enviada': ['pend', 'Enviada'], 'Cobrada': ['paid', 'Cobrada'], 'Anulada': ['inc', 'Anulada'] };
+  /* Acciones por estado: [acción, texto, estilo del botón] */
+  var FACTS = { 'Borrador': [['edit', 'Editar', 'link'], ['issue', 'Emitir', 'go'], ['del', 'Eliminar', 'wr']],
+    'Emitida': [['pdf', 'PDF', 'link'], ['send', 'Enviar', 'go'], ['rect', 'Rectificar', 'link'], ['void', 'Anular', 'wr'], ['paid', 'Marcar cobrada', 'link']],
+    'Enviada': [['pdf', 'PDF', 'link'], ['send', 'Reenviar', 'link'], ['rect', 'Rectificar', 'link'], ['paid', 'Marcar cobrada', 'go']],
+    'Cobrada': [['pdf', 'PDF', 'link'], ['rect', 'Rectificar', 'link']], 'Anulada': [['pdf', 'PDF', 'link']] };
+  var FAC_LINEA = 'Patrocinio publicitario SCOTT-ISB 2027';
+  function facChip(x) { var s = FST[x.state] || ['', x.state || '—']; return '<span class="pill ' + s[0] + '">' + esc(s[1]) + '</span>'; }
+  function facIsRect(x) { return !!x && (x.type === 'R1' || /^R/.test(String(x.number || x.serie || '')) || !!x.rectifies); }
+  function isoAdd(iso, n) { var d = new Date(String(iso || today()) + 'T12:00:00'); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function money(n) { return fmt(n) + ' €'; }
+  /** NIF español (DNI, NIE o NIF de sociedad) con su letra o dígito de control. */
+  function nifOk(s) {
+    s = String(s || '').toUpperCase().replace(/[\s.\-]/g, ''); var L = 'TRWAGMYFPDXBNJZSQVHLCKE';
+    if (/^\d{8}[A-Z]$/.test(s)) return L.charAt(Number(s.slice(0, 8)) % 23) === s.charAt(8);
+    if (/^[XYZ]\d{7}[A-Z]$/.test(s)) return L.charAt(Number('XYZ'.indexOf(s.charAt(0)) + s.slice(1, 8)) % 23) === s.charAt(8);
+    if (/^[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]$/.test(s)) {
+      var sum = 0; for (var i = 0; i < 7; i++) { var n = Number(s.charAt(i + 1)); if (i % 2 === 0) { n *= 2; n = Math.floor(n / 10) + n % 10; } sum += n; }
+      var c = (10 - sum % 10) % 10, k = s.charAt(8); return k === String(c) || k === 'JABCDEFGHI'.charAt(c);
+    }
+    return false;
+  }
+  /** IBAN español: ES + 22 cifras y dígitos de control correctos (módulo 97). */
+  function ibanOk(s) {
+    s = String(s || '').toUpperCase().replace(/\s/g, ''); if (!/^ES\d{22}$/.test(s)) return false;
+    var r = s.slice(4) + s.slice(0, 4), t = '', k; for (k = 0; k < r.length; k++) { var ch = r.charAt(k); t += /[A-Z]/.test(ch) ? String(ch.charCodeAt(0) - 55) : ch; }
+    var m = 0; for (k = 0; k < t.length; k += 7) m = Number(String(m) + t.slice(k, k + 7)) % 97; return m === 1;
+  }
+  function ibanFmt(s) { return String(s || '').toUpperCase().replace(/\s/g, '').replace(/(.{4})/g, '$1 ').trim(); }
+  function mailOk(s) { return /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,}$/.test(String(s || '').trim()); }
+  function mailsOk(s) { var l = String(s || '').split(/[,;]/).map(function (x) { return x.trim(); }).filter(Boolean); return l.length > 0 && l.every(mailOk); }
+  /** «2027-01-15» o «15/01/2027» -> ISO; cualquier otro texto («Temporada 2027») -> ''. */
+  function isoOf(s) { s = String(s || '').trim(); var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s); if (m) return s; m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s); return m ? m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2) : ''; }
+  function facClientOf(x) { var F = state.fac || {}, cl = F.clients || []; return cl.filter(function (c) { return x.clientId ? c.id === x.clientId : (c.nif && c.nif === x.clientNif); })[0] || null; }
+  function facFind(id) { return ((state.fac && state.fac.inv) || []).filter(function (x) { return x.id === id; })[0] || null; }
+  function facLine(x) { return '<p class="muted small" style="margin:0 0 8px"><b>' + esc(x.number || 'Borrador') + '</b> · ' + esc(x.clientName || '') + ' · ' + esc(dmy(x.date)) + ' · ' + money(x.total) + '</p>'; }
+  /** Última fecha de expedición emitida en la serie (2027 o R2027): no se puede emitir con una fecha anterior. */
+  function facLastDate(rect) { var d = ''; ((state.fac && state.fac.inv) || []).forEach(function (x) { if (x.state !== 'Borrador' && x.number && facIsRect(x) === !!rect && x.date > d) d = x.date; }); return d; }
+
+  function loadFac(quiet) {
+    var box = $('tab-fac'); if (!box) return Promise.resolve(false);
+    if (!v48()) { box.innerHTML = '<p class="empty">Disponible al desplegar la versión 48 del servidor.</p>'; return Promise.resolve(false); }
+    if (!quiet && !state.fac) box.innerHTML = '<p class="empty">Cargando las facturas…</p>';
+    return Promise.all([api({ action: 'adminInvoiceList' }), api({ action: 'adminClientList' }), api({ action: 'adminInvoiceConfig' })]).then(function (rs) {
+      var bad = rs.filter(function (r) { return !r || !r.ok; })[0];
+      if (bad) {
+        var e = srvErr(bad, 'No se pudieron cargar las facturas');
+        if (!state.fac) { box.innerHTML = '<p class="empty">' + esc(e) + '</p><p style="text-align:center"><button id="facRetry" class="abtn go" type="button">Reintentar</button></p>'; var rb = $('facRetry'); if (rb) rb.addEventListener('click', function () { loadFac(); }); } else toast(e);
+        return false;
+      }
+      var old = state.fac || {};
+      state.fac = { inv: rs[0].invoices || [], clients: rs[1].clients || [], cfg: rs[2].config || {}, f: old.f || '', q: old.q || '', drafts: old.drafts || {} };
+      if (state.tab === 'fac') renderFac();
+      return true;
+    });
+  }
+  /** Vuelve a pedir facturas, clientes y ajustes (con pantalla bloqueada) y refresca el informe en segundo plano (tesela de Inicio). */
+  function facReload(m, opt) {
+    busy(true, 'Actualizando…');
+    return loadFac(true).then(function (okk) { busy(false); if (m) toast(m, opt); refreshBg(); return okk; });
+  }
+  function renderFac() {
+    var F = state.fac, box = $('tab-fac'); if (!F || !box) return;
+    var cfg = F.cfg || {}, nB = 0, nS = 0, tS = 0, nC = 0, tC = 0, nE = 0;
+    F.inv.forEach(function (x) { var t = Number(x.total) || 0; if (x.state === 'Borrador') nB++; else if (x.state === 'Emitida' || x.state === 'Enviada') { nS++; tS += t; nE++; } else if (x.state === 'Cobrada') { nC++; tC += t; nE++; } });
+    var ico = function (n) { return '<svg class="ico"><use href="#i-' + n + '"/></svg>'; };
+    var h = '<div class="cab-vista"><div><h1>Facturar</h1><span class="sub">Facturas del club a los patrocinadores · serie ' + esc(String(cfg.nextNumber || '2027').split('-')[0]) + '</span></div>'
+      + '<div class="acciones"><button type="button" class="btn medio blanco" id="facCli">' + ico('usuario') + 'Clientes</button><button type="button" class="btn medio blanco" id="facCfg">' + ico('puntos') + 'Ajustes</button><button type="button" class="btn medio primary" id="facNew">' + ico('facturar') + 'Nueva factura</button></div></div>';
+    h += '<div class="kpis fac-kpis">'
+      + '<div class="kpi ' + (nS ? 'k-warn' : 'k-ok') + '"><span class="v">' + money(tS) + '</span><span class="l">Sin cobrar</span><span class="s">' + (nS ? plural(nS, 'factura emitida', 'facturas emitidas') + ' pendiente' + (nS === 1 ? '' : 's') : 'todo cobrado') + '</span></div>'
+      + '<div class="kpi k-ok"><span class="v">' + money(tC) + '</span><span class="l">Cobrado</span><span class="s">' + plural(nC, 'factura', 'facturas') + '</span></div>'
+      + '<div class="kpi ' + (nB ? 'k-warn' : 'k-brand') + '"><span class="v">' + nB + '</span><span class="l">Borradores</span><span class="s">' + (nB ? 'sin número: aún no cuentan' : 'ninguno pendiente') + '</span></div>'
+      + '<div class="kpi k-brand"><span class="v">' + esc(cfg.nextNumber || '—') + '</span><span class="l">Próximo número</span><span class="s">rectificativas: ' + esc(cfg.nextRectNumber || '—') + '</span></div></div>';
+    var av = [];
+    if (!cfg.iban) av.push('<div class="note warn">Falta el IBAN de la cuenta del club. Guárdalo en <b>Ajustes</b> antes de emitir: sale impreso en la factura para el pago por transferencia.</div>');
+    if (!cfg.logo) av.push('<p class="muted small" style="margin:8px 2px 0">Sin logo guardado: la factura lleva el nombre del club en verde. Puedes subirlo en Ajustes.</p>');
+    h += av.join('');
+    h += '<div class="fac-filtro"><select id="facF" aria-label="Qué facturas ver"><option value="">Todas</option><option value="b">Borradores</option><option value="s">Sin cobrar</option><option value="c">Cobradas</option><option value="a">Anuladas</option></select>'
+      + '<input id="facQ" type="text" placeholder="Buscar cliente, NIF o número" autocomplete="off" aria-label="Buscar factura"></div><div id="facList"></div>';
+    box.innerHTML = h;
+    $('facF').value = F.f || ''; $('facQ').value = F.q || '';
+    $('facNew').addEventListener('click', function () { openInvoiceForm(facNewDraft()); });
+    $('facCli').addEventListener('click', function () { openClients(); });
+    $('facCfg').addEventListener('click', function () { openFacCfg(); });
+    $('facF').addEventListener('change', function () { F.f = this.value; drawFacList(); });
+    $('facQ').addEventListener('input', function () { F.q = this.value; drawFacList(); });
+    $('facList').addEventListener('click', function (e) {
+      var b = e.target && e.target.closest ? e.target.closest('[data-fa]') : null; if (!b) return;
+      var x = facFind(b.dataset.id); if (x) facAct(b.dataset.fa, x);
+    });
+    drawFacList();
+  }
+  function drawFacList() {
+    var F = state.fac, box = $('facList'); if (!box) return;
+    var q = normKey(F.q || ''), f = F.f || '';
+    var list = F.inv.filter(function (x) {
+      if (f === 'b' && x.state !== 'Borrador') return false;
+      if (f === 's' && x.state !== 'Emitida' && x.state !== 'Enviada') return false;
+      if (f === 'c' && x.state !== 'Cobrada') return false;
+      if (f === 'a' && x.state !== 'Anulada') return false;
+      return !q || normKey([x.number, x.clientName, x.clientNif].join(' ')).indexOf(q) >= 0;
+    });
+    if (!F.inv.length) { box.innerHTML = '<div class="acard fac-vacio"><b>Todavía no hay facturas.</b><p class="muted small" style="margin:6px 0 0">Pulsa «Nueva factura», elige el patrocinador y escribe el concepto. Se guarda como borrador hasta que la emites; al emitirla recibe el número ' + esc((F.cfg && F.cfg.nextNumber) || '2027-001') + '.</p></div>'; return; }
+    if (!list.length) { box.innerHTML = '<p class="empty">Ninguna factura con ese filtro.</p>'; return; }
+    var acts = function (x, xs) { return (FACTS[x.state] || []).map(function (a) { return '<button type="button" class="abtn ' + a[2] + (xs ? ' xs' : '') + '" data-fa="' + a[0] + '" data-id="' + esc(x.id) + '">' + esc(a[1]) + '</button>'; }).join(''); };
+    var sub = function (x) {
+      var s = [];
+      if (facIsRect(x) && x.rectifies) s.push('Rectifica a la ' + x.rectifies);
+      if (x.state === 'Enviada' && x.sentTo) s.push('Enviada a ' + x.sentTo + (x.sentAt ? ' el ' + dmy(String(x.sentAt).slice(0, 10)) : ''));
+      if (x.state === 'Cobrada' && x.paidAt) s.push('Cobrada el ' + dmy(String(x.paidAt).slice(0, 10)));
+      if ((x.state === 'Emitida' || x.state === 'Enviada') && x.due) s.push((x.due < today() ? 'Vencida el ' : 'Vence el ') + dmy(x.due));
+      if ((x.state === 'Emitida' || x.state === 'Enviada') && x.cobroBanco) s.push('El banco ya muestra el abono');
+      if (x.state === 'Anulada' && x.motivo) s.push(x.motivo);
+      return s;
+    };
+    var num = function (x) { return x.number ? esc(x.number) : '<span class="muted">Sin número</span>'; };
+    var t = '<div class="tblw fac-tabla"><table class="gt"><thead><tr><th>Número</th><th>Fecha</th><th>Cliente</th><th style="text-align:right">Base</th><th style="text-align:right">Total</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>'
+      + list.map(function (x) {
+        var s = sub(x), late = (x.state === 'Emitida' || x.state === 'Enviada') && x.due && x.due < today();
+        return '<tr' + (x.state === 'Anulada' ? ' class="fac-anulada"' : '') + '><td class="fac-num">' + num(x) + (facIsRect(x) ? '<div class="sub2">Rectificativa</div>' : '') + '</td><td class="nowrap">' + esc(dmy(x.date)) + '</td>'
+          + '<td><div class="ttl">' + esc(x.clientName || '—') + '</div><div class="sub2">' + esc(x.clientNif || '') + '</div></td>'
+          + '<td class="tdamt" style="font-weight:600">' + money(x.base) + '</td><td class="tdamt">' + money(x.total) + '</td>'
+          + '<td>' + facChip(x) + (s.length ? '<div class="sub2' + (late ? ' fac-tarde' : '') + '">' + esc(s.join(' · ')) + '</div>' : '') + '</td>'
+          + '<td class="tdact">' + acts(x, true) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+    var c = '<div class="fac-cards">' + list.map(function (x) {
+      var s = sub(x);
+      return '<div class="acard' + (x.state === 'Anulada' ? ' fac-anulada' : '') + '"><div class="top1"><div style="min-width:0"><div class="ttl">' + num(x) + ' ' + facChip(x) + '</div><div class="sub2">' + esc(x.clientName || '—') + ' · ' + esc(dmy(x.date)) + (facIsRect(x) ? ' · rectificativa' : '') + '</div>'
+        + (s.length ? '<div class="sub2">' + esc(s.join(' · ')) + '</div>' : '') + '</div><div class="amt">' + money(x.total) + '</div></div><div class="acts">' + acts(x, false) + '</div></div>';
+    }).join('') + '</div>';
+    box.innerHTML = t + c;
+  }
+  function facAct(a, x) {
+    if (a === 'edit') openInvoiceForm(facDraftOf(x));
+    else if (a === 'issue') facIssue(x);
+    else if (a === 'del') facConfirm({ title: 'Eliminar borrador', ok: 'Sí, eliminar el borrador', danger: true, focusNo: true,
+      html: facLine(x) + '<p class="muted small">El borrador no tiene número, así que no afecta a la numeración. Queda marcado como eliminado en la hoja (no se borra).</p>',
+      call: function () { return { action: 'adminInvoiceDeleteDraft', id: x.id }; }, after: function () { facReload('Borrador eliminado.'); } });
+    else if (a === 'pdf') facPdf(x);
+    else if (a === 'send') facSend(x);
+    else if (a === 'rect') facRectify(x);
+    else if (a === 'void') openReason({ title: 'Anular factura ' + x.number, ok: 'Sí, anular la factura', ph: 'ej. emitida por error, el patrocinador no la necesita',
+      intro: facLine(x) + '<p class="muted small">La factura queda <b>anulada</b>: deja de contar en el IVA repercutido y se apunta la anulación en el registro de facturación. El número <b>' + esc(x.number) + '</b> no se vuelve a usar y el PDF se conserva. Si hay que cambiar un importe o un dato, usa mejor «Rectificar».</p>',
+      call: function (why) { return { action: 'adminInvoiceVoid', id: x.id, motivo: why }; }, after: function () { facReload('Factura ' + x.number + ' anulada.'); } });
+    else if (a === 'paid') facPaid(x);
+  }
+  /** Ventana de confirmación propia. o: {title, html, ok, no, danger, focusNo, busy, call()->cuerpo, after(res)} */
+  function facConfirm(o) {
+    $('fix').classList.remove('ancho');
+    $('fixTitle').textContent = o.title;
+    $('fixBody').innerHTML = o.html + '<div class="acts"><button id="fcOk" class="abtn ' + (o.danger ? 'wr' : 'go') + '" type="button">' + esc(o.ok) + '</button><button id="fcNo" class="abtn link" type="button">' + esc(o.no || 'Cancelar') + '</button></div><div id="fcMsg" class="msg"></div>';
+    openModal(); if (o.focusNo) try { $('fcNo').focus(); } catch (e) {}
+    $('fcNo').addEventListener('click', closeFix);
+    $('fcOk').addEventListener('click', function () {
+      var bt = this; bt.disabled = true; busy(true, o.busy || 'Guardando…'); touch();
+      api(o.call()).then(function (res) {
+        busy(false); bt.disabled = false;
+        if (!res || !res.ok) { msg('fcMsg', srvErr(res, 'No se pudo hacer'), false); return; }
+        closeFix(); o.after(res);
+      });
+    });
+  }
+  function facIssue(x) {
+    var cfg = (state.fac && state.fac.cfg) || {}, rect = facIsRect(x), n = rect ? cfg.nextRectNumber : cfg.nextNumber;
+    if (!cfg.iban) { toast('Antes de emitir, guarda el IBAN del club en Ajustes: sale impreso en la factura.'); return; }
+    var last = facLastDate(rect), w = last && x.date && x.date < last ? '<div class="note warn">La última factura de la serie es del ' + esc(dmy(last)) + ' y esta lleva fecha ' + esc(dmy(x.date)) + ': el servidor no la dejará emitir con una fecha anterior. Edita el borrador y cambia la fecha.</div>' : '';
+    facConfirm({ title: rect ? 'Emitir factura rectificativa' : 'Emitir factura', ok: 'Sí, emitir', focusNo: true, busy: 'Emitiendo la factura…',
+      html: facLine(x) + '<p class="fac-aviso-num">Se asignará el número ' + esc(n || '(el siguiente de la serie)') + '. Una vez emitida no se puede modificar, solo anular o rectificar.</p>'
+        + (rect && x.rectifies ? '<p class="muted small">Al emitirla, la factura ' + esc(x.rectifies) + ' queda anulada y sustituida por esta.</p>' : '') + w,
+      call: function () { return { action: 'adminInvoiceIssue', id: x.id }; },
+      after: function (res) {
+        var inv = res.invoice || {}, id = inv.id || x.id;
+        delete state.fac.drafts[x.id];
+        facReload('Factura ' + (inv.number || '') + ' emitida. El PDF está guardado en Drive.', { ms: 10000, action: 'Enviar por correo', onAction: function () { var y = facFind(id); if (y) facSend(y); } });
+      } });
+  }
+  function facPdf(x) {
+    busy(true, 'Preparando el PDF…'); touch();
+    api({ action: 'adminInvoicePdf', id: x.id }).then(function (res) {
+      busy(false);
+      if (!res || !res.ok) { toast(srvErr(res, 'No se pudo descargar el PDF')); return; }
+      var m = /^data:application\/pdf;base64,([A-Za-z0-9+\/=\s]+)$/.exec(String(res.dataUrl || ''));
+      if (!m) { toast('El servidor no ha devuelto un PDF.'); return; }
+      var name = String(res.name || (x.number || 'factura') + '.pdf').replace(/[\\\/:*?"<>|]/g, '-');
+      b64Open({ base64: m[1].replace(/\s/g, ''), mime: 'application/pdf', name: name }, true);
+      toast('PDF descargado: ' + name);
+    });
+  }
+  function facSend(x) {
+    var cfg = (state.fac && state.fac.cfg) || {}, c = facClientOf(x) || {}, re = x.state === 'Enviada' || !!x.sentAt;
+    var subj = 'Factura ' + x.number + ' · C.D. Probikes Morón (SCOTT-ISB)';
+    var body = 'Hola:\n\nOs enviamos adjunta la factura ' + x.number + ' de C.D. Probikes Morón (SCOTT-ISB) por un total de ' + money(x.total) + (x.due ? ', con vencimiento el ' + dmy(x.due) : '') + '.\n\n'
+      + 'El pago es por transferencia bancaria a la cuenta indicada en la factura. Os agradecemos que pongáis el número de factura en el concepto.\n\n'
+      + 'Para cualquier duda, estamos a vuestra disposición.\n\nUn saludo,\nC.D. Probikes Morón · SCOTT-ISB' + (cfg.email || cfg.phone ? '\n' + [cfg.email, cfg.phone].filter(Boolean).join(' · ') : '');
+    var file = x.number + ' - ' + (x.clientName || 'Cliente') + '.pdf';
+    $('fix').classList.remove('ancho');
+    $('fixTitle').textContent = (re ? 'Reenviar' : 'Enviar') + ' factura ' + x.number;
+    $('fixBody').innerHTML = facLine(x) + (re && x.sentTo ? '<p class="muted small" style="margin:0 0 8px">Ya se envió a ' + esc(x.sentTo) + (x.sentAt ? ' el ' + esc(dmy(String(x.sentAt).slice(0, 10))) : '') + '.</p>' : '')
+      + '<div class="frm"><label>Para *<input id="snTo" type="email" autocomplete="off" value="' + esc(x.sentTo || c.email || '') + '"></label>'
+      + '<label>Copia (CC)<input id="snCc" type="email" autocomplete="off" value="' + esc(cfg.email || '') + '"></label>'
+      + '<label>Asunto<input id="snSub" type="text" value="' + esc(subj) + '"></label>'
+      + '<label>Mensaje<textarea id="snBody" rows="10">' + esc(body) + '</textarea></label></div>'
+      + '<p class="muted small fac-adj">Se adjunta el PDF: <b>' + esc(file) + '</b></p>'
+      + (c.email ? '' : '<p class="muted small">Este cliente no tiene correo guardado: escríbelo arriba (y añádelo en Clientes para la próxima vez).</p>')
+      + '<div class="acts"><button id="snGo" class="abtn go" type="button">Enviar factura</button><button id="snNo" class="abtn link" type="button">Cancelar</button></div><div id="snMsg" class="msg"></div>';
+    openModal();
+    $('snNo').addEventListener('click', closeFix);
+    $('snGo').addEventListener('click', function () {
+      var to = $('snTo').value.trim(), cc = $('snCc').value.trim();
+      if (!mailsOk(to)) { msg('snMsg', 'Escribe un correo válido en «Para».', false); return; }
+      if (cc && !mailsOk(cc)) { msg('snMsg', 'El correo de copia no es válido.', false); return; }
+      if (!$('snSub').value.trim() || !$('snBody').value.trim()) { msg('snMsg', 'El asunto y el mensaje no pueden quedar vacíos.', false); return; }
+      busy(true, 'Enviando la factura…'); touch();
+      api({ action: 'adminInvoiceSend', id: x.id, to: to, cc: cc, subject: $('snSub').value.trim(), body: $('snBody').value }).then(function (res) {
+        busy(false);
+        if (!res || !res.ok) { msg('snMsg', srvErr(res, 'No se pudo enviar'), false); return; }
+        closeFix(); facReload('Factura ' + x.number + ' enviada a ' + (res.sentTo || to) + '.');
+      });
+    });
+  }
+  function facPaid(x) {
+    $('fix').classList.remove('ancho');
+    $('fixTitle').textContent = 'Marcar como cobrada';
+    $('fixBody').innerHTML = facLine(x) + (x.cobroBanco ? '<div class="note" style="margin:0 0 8px">El extracto del banco ya muestra un abono que cuadra con esta factura.</div>' : '')
+      + '<div class="frm"><label>Fecha del cobro<input id="pdDate" type="date" value="' + today() + '"></label></div>'
+      + '<p class="muted small">Solo anota el cobro. Si te equivocas, puedes deshacerlo más tarde.</p>'
+      + '<div class="acts"><button id="pdGo" class="abtn go" type="button">Marcar cobrada</button><button id="pdNo" class="abtn link" type="button">Cancelar</button></div><div id="pdMsg" class="msg"></div>';
+    openModal();
+    $('pdNo').addEventListener('click', closeFix);
+    $('pdGo').addEventListener('click', function () {
+      var d = $('pdDate').value; if (!d) { msg('pdMsg', 'Escribe la fecha del cobro.', false); return; }
+      if (x.date && d < x.date) { msg('pdMsg', 'El cobro no puede ser anterior a la fecha de la factura (' + dmy(x.date) + ').', false); return; }
+      busy(true, 'Guardando…'); touch();
+      api({ action: 'adminInvoicePaid', id: x.id, paidAt: d }).then(function (res) {
+        busy(false);
+        if (!res || !res.ok) { msg('pdMsg', srvErr(res, 'No se pudo guardar'), false); return; }
+        closeFix();
+        facReload('Factura ' + x.number + ' marcada como cobrada.', { action: 'Deshacer', onAction: function () {
+          busy(true, 'Deshaciendo…'); api({ action: 'adminInvoicePaid', id: x.id, paidAt: '', unset: true }).then(function (r2) { busy(false); if (!r2 || !r2.ok) { toast(srvErr(r2, 'No se pudo deshacer')); return; } facReload('Cobro deshecho.'); });
+        } });
+      });
+    });
+  }
+  function facRectify(x) {
+    openReason({ title: 'Rectificar factura ' + x.number, ok: 'Crear la rectificativa', label: 'Motivo de la rectificación (sale en la factura)', ph: 'ej. el importe del segundo plazo era 2.500 €',
+      intro: facLine(x) + '<p class="muted small">Se prepara un <b>borrador de factura rectificativa</b> (serie R) con los datos de la ' + esc(x.number) + '. Corrige lo que haga falta y pon los importes correctos completos. Cuando la emitas, la ' + esc(x.number) + ' quedará anulada y sustituida por la nueva.</p>',
+      call: function (why) { return { action: 'adminInvoiceRectify', id: x.id, motivo: why }; },
+      after: function (res) {
+        var d = res.draft || null; if (d && d.id) state.fac.drafts[d.id] = d;
+        facReload('Borrador de rectificativa creado.').then(function () { var y = d && d.id ? facFind(d.id) : null; if (d || y) openInvoiceForm(facDraftOf(y || d)); });
+      } });
+  }
+  function facNewDraft() { var t = today(); return { id: '', clientId: '', date: t, opDate: 'Temporada 2027', due: isoAdd(t, 30), lines: [{ descripcion: FAC_LINEA, cantidad: 1, precio: '' }], rate: 21, notes: '', internalNotes: '' }; }
+  /** Datos completos de un borrador para editarlo: lo guardado en esta sesión o lo que traiga la lista (clientId, lines, notes, internalNotes). */
+  function facDraftOf(x) {
+    var F = state.fac, c = F.drafts[x.id] ? Object.assign({}, x, F.drafts[x.id]) : x, lines = c.lines, lost = false;
+    if (typeof lines === 'string') try { lines = JSON.parse(lines); } catch (e) { lines = null; }
+    if (!Array.isArray(lines) || !lines.length) { lost = true; lines = [{ descripcion: '', cantidad: 1, precio: c.base != null ? c.base : '' }]; }
+    var cli = c.clientId ? null : facClientOf(c);
+    return { id: c.id || '', clientId: c.clientId || (cli ? cli.id : ''), date: c.date || today(), opDate: c.opDate != null ? c.opDate : 'Temporada 2027', due: c.due || '', rate: c.rate != null ? Number(c.rate) : 21,
+      lines: lines.map(function (l) { return { descripcion: l.descripcion || '', cantidad: l.cantidad != null ? l.cantidad : 1, precio: l.precio != null ? l.precio : '' }; }),
+      notes: c.notes || '', internalNotes: c.internalNotes || '', type: c.type || '', rectifies: c.rectifies || '', motivo: c.motivo || '', number: c.number || '', lost: lost };
+  }
+  function openInvoiceForm(d) {
+    var F = state.fac; if (!F) { toast('Las facturas aún se están cargando.'); return; }
+    var cfg = F.cfg || {}, rect = facIsRect(d), dec = function (v) { return v === '' || v == null ? '' : String(v).replace('.', ','); };
+    var cls = F.clients.filter(function (c) { return c.active !== false || c.id === d.clientId; }).sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'es'); });
+    var h = '<div class="fx">'
+      + (rect ? '<div class="note warn fx-rect"><b>Factura rectificativa (sustitución)</b>' + (d.rectifies ? ' de la factura ' + esc(d.rectifies) : '') + (d.motivo ? '. Motivo: ' + esc(d.motivo) : '') + '. Pon los importes correctos completos, no la diferencia.</div>' : '')
+      + (d.lost ? '<div class="note warn">No se han podido recuperar las líneas de este borrador: revisa la descripción y los importes antes de guardarlo.</div>' : '')
+      + '<div class="frm fx-cab"><div class="row fx-clirow"><label class="fx-cli">Cliente *<select id="ivCli"><option value="">Elegir cliente…</option>' + cls.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === d.clientId ? ' selected' : '') + '>' + esc(c.name) + (c.active === false ? ' (inactivo)' : '') + '</option>'; }).join('') + '</select></label>'
+      + '<button id="ivNewCli" class="abtn link" type="button">Nuevo cliente</button></div><div id="ivCliInfo" class="fx-cliinfo"></div>'
+      + '<div class="row fx-fechas"><label>Fecha de expedición *<input id="ivDate" type="date" value="' + esc(d.date) + '"></label><label>Fecha de la operación o periodo<input id="ivOp" type="text" maxlength="60" value="' + esc(d.opDate) + '" placeholder="Temporada 2027 o 15/01/2027"></label><label>Vencimiento<input id="ivDue" type="date" value="' + esc(d.due) + '"></label></div></div>'
+      + '<h3 class="nf-h">Conceptos</h3><div class="fx-lhead" aria-hidden="true"><span>Descripción</span><span>Cantidad</span><span>Precio sin IVA</span><span style="text-align:right">Importe</span><span></span></div><div id="ivLines"></div>'
+      + '<button id="ivAdd" class="abtn link xs" type="button">Añadir línea</button>'
+      + '<p class="muted small" style="margin:8px 0 0">Si el contrato va por plazos, añade el plazo o el periodo a la descripción (por ejemplo, «· 1.er plazo»).</p>'
+      + '<div class="fx-pie"><div class="frm fx-notas"><label>Tipo de IVA<select id="ivRate"><option value="21">21 %</option><option value="10">10 %</option><option value="4">4 %</option><option value="0">0 % (exenta)</option></select></label>'
+      + '<label><span id="ivNotesL">Notas que salen en la factura</span><textarea id="ivNotes" rows="2" maxlength="400">' + esc(d.notes) + '</textarea></label>'
+      + '<label>Notas internas (no salen en la factura)<textarea id="ivInt" rows="2" maxlength="400">' + esc(d.internalNotes) + '</textarea></label></div>'
+      + '<div class="fx-tot"><div class="fx-tl"><span>Base imponible</span><b id="ivBase">0,00 €</b></div><div class="fx-tl"><span id="ivTaxL">IVA 21 %</span><b id="ivTax">0,00 €</b></div><div class="fx-tl fx-total"><span>Total</span><b id="ivTot">0,00 €</b></div>'
+      + '<p class="muted small" style="margin:8px 0 0">Forma de pago: transferencia bancaria' + (cfg.iban ? ' a ' + esc(ibanFmt(cfg.iban)) : ' (falta el IBAN en Ajustes)') + '.</p></div></div>'
+      + '<div id="ivWarn" class="fx-avisos"></div>'
+      + '<div class="acts fx-acts"><button id="ivSave" class="abtn" type="button">Guardar borrador</button><button id="ivPrev" class="abtn link" type="button">Vista previa</button><button id="ivIssue" class="abtn go" type="button">Emitir</button><button id="ivCancel" class="abtn link" type="button">Cancelar</button></div><div id="ivMsg" class="msg"></div></div>';
+    $('fixTitle').textContent = rect ? (d.id ? 'Factura rectificativa (borrador)' : 'Nueva factura rectificativa') : (d.id ? 'Editar borrador de factura' : 'Nueva factura a patrocinador');
+    $('fixBody').innerHTML = h; $('fix').classList.add('ancho');
+    $('ivRate').value = String([21, 10, 4, 0].indexOf(Number(d.rate)) >= 0 ? Number(d.rate) : 21);
+    function addLine(l) {
+      var r = document.createElement('div'); r.className = 'fx-l';
+      r.innerHTML = '<input class="lD" type="text" maxlength="200" placeholder="Descripción" aria-label="Descripción"><input class="lQ" type="text" inputmode="decimal" placeholder="Cantidad" aria-label="Cantidad"><input class="lP" type="text" inputmode="decimal" placeholder="Precio sin IVA (€)" aria-label="Precio sin IVA en euros"><span class="lI">0,00 €</span><button class="abtn link xs lX" type="button">Quitar</button>';
+      r.querySelector('.lD').value = l.descripcion || ''; r.querySelector('.lQ').value = dec(l.cantidad != null ? l.cantidad : 1); r.querySelector('.lP').value = dec(l.precio);
+      r.querySelector('.lX').addEventListener('click', function () { if ($('ivLines').children.length <= 1) { msg('ivMsg', 'La factura necesita al menos una línea.', false); return; } r.remove(); recalc(); });
+      $('ivLines').appendChild(r);
+    }
+    d.lines.forEach(addLine);
+    function lines() {
+      return Array.prototype.map.call($('ivLines').children, function (r) {
+        var q = num(r.querySelector('.lQ').value), p = num(r.querySelector('.lP').value), ds = r.querySelector('.lD').value.trim();
+        return { r: r, descripcion: ds, cantidad: q, precio: p, importe: isNaN(q) || isNaN(p) ? NaN : r2(q * p), empty: !ds && !r.querySelector('.lP').value.trim() };
+      });
+    }
+    function totals() { var rate = Number($('ivRate').value), b = 0; lines().forEach(function (l) { if (!isNaN(l.importe)) b = r2(b + l.importe); }); var t = r2(b * rate / 100); return { base: b, tax: t, total: r2(b + t), rate: rate }; }
+    function cliInfo() {
+      var c = F.clients.filter(function (x) { return x.id === $('ivCli').value; })[0], el = $('ivCliInfo');
+      if (!c) { el.innerHTML = ''; return; }
+      var dir = [c.address, [c.zip, c.city].filter(Boolean).join(' '), c.province && c.province !== c.city ? '(' + c.province + ')' : '', c.country && c.country !== 'España' ? c.country : ''].filter(Boolean).join(', ');
+      el.innerHTML = '<b>' + esc(c.name) + '</b> · NIF ' + esc(c.nif || '—') + (dir ? '<br>' + esc(dir) : '<br><span class="fac-tarde">Falta la dirección: es obligatoria en la factura. Complétala en Clientes.</span>')
+        + '<br>' + (c.email ? esc(c.email) : '<span class="fac-tarde">Sin correo: no se podrá enviar desde aquí hasta que lo añadas.</span>') + ' <button type="button" class="abtn link xs" id="ivEditCli">Editar cliente</button>';
+      $('ivEditCli').addEventListener('click', function () { var cur = collect().d; openClientForm(c, function (saved) { cur.clientId = saved.id; openInvoiceForm(cur); }, function () { openInvoiceForm(cur); }); });
+    }
+    function warn() {
+      var w = [], dt = $('ivDate').value, op = isoOf($('ivOp').value), due = $('ivDue').value, last = facLastDate(rect);
+      if (op && dt) { var m = /^(\d{4})-(\d{2})/.exec(op), y = Number(m[1]), mo = Number(m[2]) + 1; if (mo > 12) { mo = 1; y++; } var lim = y + '-' + ('0' + mo).slice(-2) + '-15';
+        if (dt > lim) w.push('La fecha de expedición pasa del día 15 del mes siguiente a la operación (plazo del artículo 11 del Reglamento de facturación). Se puede emitir, pero conviene no retrasarla.'); }
+      if (last && dt && dt < last) w.push('La última factura emitida de la serie es del ' + dmy(last) + ': la fecha de expedición no puede ser anterior.');
+      if (due && dt && due < dt) w.push('El vencimiento es anterior a la fecha de expedición.');
+      if (!cfg.iban) w.push('Falta el IBAN del club en Ajustes: sin él no se puede emitir.');
+      $('ivWarn').innerHTML = w.map(function (t) { return '<div class="note warn">' + esc(t) + '</div>'; }).join('');
+    }
+    function recalc() {
+      lines().forEach(function (l) { l.r.querySelector('.lI').textContent = isNaN(l.importe) ? '—' : money(l.importe); });
+      var t = totals(); $('ivBase').textContent = money(t.base); $('ivTax').textContent = money(t.tax); $('ivTot').textContent = money(t.total);
+      $('ivTaxL').textContent = t.rate ? 'IVA ' + t.rate + ' %' : 'IVA 0 % (exenta)';
+      $('ivNotesL').textContent = t.rate ? 'Notas que salen en la factura' : 'Motivo de la exención (sale en la factura) *';
+      warn();
+    }
+    /** Lee el formulario. strict = para guardar o emitir (todo obligatorio); sin strict, para la vista previa. */
+    function collect(strict) {
+      var t = totals(), ls = lines().filter(function (l) { return !l.empty; }), e = '';
+      var d2 = { clientId: $('ivCli').value, date: $('ivDate').value, opDate: $('ivOp').value.trim(), due: $('ivDue').value, rate: t.rate, notes: $('ivNotes').value.trim(), internalNotes: $('ivInt').value.trim(),
+        lines: ls.map(function (l) { return { descripcion: l.descripcion, cantidad: isNaN(l.cantidad) ? 0 : l.cantidad, precio: isNaN(l.precio) ? 0 : l.precio }; }) };
+      if (d.id) d2.id = d.id;
+      if (!d2.clientId) e = 'Elige el cliente.';
+      else if (!d2.date) e = 'Escribe la fecha de expedición.';
+      else if (!ls.length) e = 'Escribe al menos una línea.';
+      else if (ls.some(function (l) { return !l.descripcion; })) e = 'Hay una línea sin descripción.';
+      else if (ls.some(function (l) { return isNaN(l.cantidad) || isNaN(l.precio); })) e = 'Hay una cantidad o un precio mal escrito.';
+      else if (ls.some(function (l) { return !l.cantidad; })) e = 'Hay una línea con cantidad 0.';
+      else if (t.total <= 0) e = 'El total de la factura tiene que ser mayor que 0.';
+      else if (strict && !t.rate && !d2.notes) e = 'Con IVA 0 % escribe el motivo de la exención: es obligatorio y sale en la factura.';
+      return { d: Object.assign({}, d, d2), body: d2, err: e };
+    }
+    function closeForm() { $('fix').classList.remove('ancho'); closeFix(); }
+    function save(then) {
+      var c = collect(true); if (c.err) { msg('ivMsg', c.err, false); return; }
+      busy(true, 'Guardando el borrador…'); touch();
+      api({ action: 'adminInvoiceDraft', draft: c.body }).then(function (res) {
+        busy(false);
+        if (!res || !res.ok) { msg('ivMsg', srvErr(res, 'No se pudo guardar el borrador'), false); return; }
+        var dd = Object.assign({}, c.d, res.draft || {}); delete dd.lost; d.id = dd.id || d.id;
+        if (d.id) state.fac.drafts[d.id] = dd;
+        then(dd);
+      });
+    }
+    $('ivLines').addEventListener('input', recalc);
+    ['ivRate', 'ivDate', 'ivDue'].forEach(function (id) { $(id).addEventListener('change', recalc); });
+    $('ivOp').addEventListener('input', warn);
+    $('ivCli').addEventListener('change', cliInfo);
+    $('ivAdd').addEventListener('click', function () { addLine({ descripcion: '', cantidad: 1, precio: '' }); recalc(); var ls = $('ivLines').querySelectorAll('.lD'); try { ls[ls.length - 1].focus(); } catch (e) {} });
+    $('ivNewCli').addEventListener('click', function () { var cur = collect().d; openClientForm(null, function (saved) { cur.clientId = saved.id; openInvoiceForm(cur); }, function () { openInvoiceForm(cur); }); });
+    $('ivCancel').addEventListener('click', closeForm);
+    $('ivSave').addEventListener('click', function () { save(function () { closeForm(); facReload('Borrador guardado. Aún no tiene número: lo recibe al emitirlo.'); }); });
+    $('ivIssue').addEventListener('click', function () {
+      if (!cfg.iban) { msg('ivMsg', 'Antes de emitir, guarda el IBAN del club en Ajustes (sale impreso en la factura). Puedes guardar el borrador mientras tanto.', false); return; }
+      save(function (dd) {
+        closeForm(); busy(true, 'Preparando…');
+        loadFac(true).then(function () { busy(false); var y = facFind(dd.id); facIssue(y || { id: dd.id, number: '', state: 'Borrador', date: dd.date, total: dd.total != null ? dd.total : totals().total, clientName: (F.clients.filter(function (c) { return c.id === dd.clientId; })[0] || {}).name || '', type: dd.type, rectifies: dd.rectifies }); });
+      });
+    });
+    $('ivPrev').addEventListener('click', function () {
+      var c = collect(false); if (c.err) { msg('ivMsg', c.err, false); return; }
+      busy(true, 'Preparando la vista previa…'); touch();
+      api({ action: 'adminInvoicePreview', draft: c.body }).then(function (res) {
+        busy(false);
+        if (!res || !res.ok || !res.html) { msg('ivMsg', srvErr(res, 'No se pudo preparar la vista previa'), false); return; }
+        facPreviewShow(res.html, 'Vista previa · ' + ((F.clients.filter(function (x) { return x.id === c.body.clientId; })[0] || {}).name || 'factura'));
+      });
+    });
+    openModal(); cliInfo(); recalc();
+  }
+  /** Vista previa del PDF en la ventana de documentos (vw), dentro de un marco aislado (sin scripts). */
+  function facPreviewShow(html, title) {
+    var v = $('viewer'), box = v.querySelector('.vwbox'), was = !v.hidden;
+    box.innerHTML = '<div class="vwhd"><div><div class="ttl">' + esc(title) + '</div><div class="sub2">Así saldrá el PDF. Es un borrador: no se ha emitido nada.</div></div><button id="vwClose" class="abtn link xs" type="button">Cerrar</button></div>'
+      + '<iframe class="fac-prev" sandbox="" referrerpolicy="no-referrer" title="Vista previa de la factura"></iframe>';
+    box.querySelector('iframe').srcdoc = String(html);
+    v.classList.add('vwfac'); v.hidden = false; if (!was) state.vwFrom = document.activeElement;
+    $('vwClose').addEventListener('click', closeViewer); v.addEventListener('click', vwBackdrop);
+    try { $('vwClose').focus(); } catch (e) {}
+  }
+  /* ---------- clientes ---------- */
+  function openClients() {
+    var F = state.fac; if (!F) return;
+    var cl = F.clients.slice().sort(function (a, b) { return (a.active === false) - (b.active === false) || String(a.name).localeCompare(String(b.name), 'es'); });
+    $('fix').classList.remove('ancho');
+    $('fixTitle').textContent = 'Clientes';
+    $('fixBody').innerHTML = '<p class="muted small" style="margin:0 0 10px">Los datos de cada patrocinador que salen en sus facturas. Al emitir, la factura guarda una copia de los datos de ese momento: cambiarlos aquí no altera las ya emitidas.</p>'
+      + '<div class="acts" style="margin:0 0 10px"><button id="clNew" class="abtn go" type="button">Nuevo cliente</button><button id="clClose" class="abtn link" type="button">Cerrar</button></div>'
+      + (cl.length ? '<div class="fac-cli">' + cl.map(function (c) {
+        var falta = [!c.address && 'dirección', !c.email && 'correo'].filter(Boolean);
+        return '<div class="qrow acc"><span><b>' + esc(c.name) + '</b>' + (c.active === false ? ' <span class="pill">Inactivo</span>' : '') + '<br><span class="muted small">' + esc([c.nif, c.city].filter(Boolean).join(' · ')) + (c.email ? ' · ' + esc(c.email) : '') + '</span>'
+          + (falta.length ? '<br><span class="fac-tarde small">Falta ' + esc(falta.join(' y ')) + '</span>' : '') + '</span><span><button class="abtn link xs" type="button" data-cl="' + esc(c.id) + '">Editar</button></span></div>';
+      }).join('') + '</div>' : '<p class="empty">Todavía no hay clientes.</p>');
+    openModal();
+    $('clClose').addEventListener('click', closeFix);
+    $('clNew').addEventListener('click', function () { openClientForm(null, function () { openClients(); }, openClients); });
+    Array.prototype.forEach.call($('fixBody').querySelectorAll('[data-cl]'), function (b) {
+      b.addEventListener('click', function () { var c = F.clients.filter(function (x) { return x.id === b.dataset.cl; })[0]; if (c) openClientForm(c, function () { openClients(); }, openClients); });
+    });
+  }
+  /** Alta o edición de un cliente. onSaved(cliente) tras guardar; onBack() al cancelar. */
+  function openClientForm(c, onSaved, onBack) {
+    c = c || { country: 'España', active: true };
+    var f = function (id, lab, v, extra) { return '<label>' + lab + '<input id="' + id + '" type="' + (id === 'clEmail' ? 'email' : 'text') + '" value="' + esc(v || '') + '"' + (extra || '') + '></label>'; };
+    $('fix').classList.remove('ancho');
+    $('fixTitle').textContent = c.id ? 'Editar cliente' : 'Nuevo cliente';
+    $('fixBody').innerHTML = '<div class="frm">' + f('clName', 'Razón social *', c.name, ' maxlength="120" autocomplete="off"')
+      + '<div class="row">' + f('clNif', 'NIF *', c.nif, ' maxlength="20" autocomplete="off" autocapitalize="characters"') + '<label>Activo<select id="clAct"><option value="1">Sí</option><option value="0">No (no sale al elegir cliente)</option></select></label></div>'
+      + f('clAddr', 'Dirección *', c.address, ' maxlength="160"')
+      + '<div class="row">' + f('clZip', 'Código postal', c.zip, ' maxlength="10" inputmode="numeric"') + f('clCity', 'Localidad', c.city, ' maxlength="80"') + '</div>'
+      + '<div class="row">' + f('clProv', 'Provincia', c.province, ' maxlength="80"') + f('clCountry', 'País', c.country || 'España', ' maxlength="60"') + '</div>'
+      + '<div class="row">' + f('clEmail', 'Correo para las facturas', c.email, ' maxlength="120" autocomplete="off"') + f('clPhone', 'Teléfono', c.phone, ' maxlength="30" inputmode="tel"') + '</div>'
+      + f('clContact', 'Persona de contacto', c.contact, ' maxlength="80"') + f('clNotes', 'Notas internas', c.notes, ' maxlength="300"') + '</div>'
+      + '<p class="muted small">La razón social, el NIF y la dirección completa son obligatorios en la factura.</p>'
+      + '<div class="acts"><button id="clSave" class="abtn go" type="button">Guardar cliente</button><button id="clBack" class="abtn link" type="button">Volver</button></div><div id="clMsg" class="msg"></div>';
+    $('clAct').value = c.active === false ? '0' : '1';
+    openModal();
+    $('clBack').addEventListener('click', function () { if (onBack) onBack(); else closeFix(); });
+    $('clSave').addEventListener('click', function () {
+      var v = function (id) { return $(id).value.trim(); };
+      var cli = { name: v('clName'), nif: v('clNif').toUpperCase().replace(/[\s.\-]/g, ''), address: v('clAddr'), zip: v('clZip'), city: v('clCity'), province: v('clProv'), country: v('clCountry') || 'España', email: v('clEmail'), phone: v('clPhone'), contact: v('clContact'), notes: v('clNotes'), active: $('clAct').value === '1' };
+      if (c.id) cli.id = c.id;
+      var es = normKey(cli.country) === 'ESPANA';
+      if (!cli.name) { msg('clMsg', 'Escribe la razón social.', false); return; }
+      if (!cli.nif) { msg('clMsg', 'Escribe el NIF.', false); return; }
+      if (es && !nifOk(cli.nif)) { msg('clMsg', 'El NIF ' + cli.nif + ' no es válido (revisa la letra o el dígito de control).', false); return; }
+      if (!cli.address) { msg('clMsg', 'Escribe la dirección: es obligatoria en la factura.', false); return; }
+      if (es && cli.zip && !/^\d{5}$/.test(cli.zip)) { msg('clMsg', 'El código postal tiene 5 cifras.', false); return; }
+      if (cli.email && !mailOk(cli.email)) { msg('clMsg', 'El correo no es válido.', false); return; }
+      busy(true, 'Guardando…'); touch();
+      api({ action: 'adminClientSave', client: cli }).then(function (res) {
+        busy(false);
+        if (!res || !res.ok) { msg('clMsg', srvErr(res, 'No se pudo guardar el cliente'), false); return; }
+        var saved = res.client || cli, F = state.fac;
+        if (F) { F.clients = F.clients.filter(function (x) { return x.id !== saved.id; }).concat([saved]); }
+        toast('Cliente guardado: ' + saved.name);
+        loadFac(true); onSaved(saved);
+      });
+    });
+  }
+  /* ---------- ajustes de facturación ---------- */
+  function openFacCfg() {
+    var F = state.fac; if (!F) return; var c = F.cfg || {}, club = c.club || {};
+    $('fix').classList.remove('ancho');
+    $('fixTitle').textContent = 'Ajustes de facturación';
+    $('fixBody').innerHTML = '<p class="muted small" style="margin:0 0 8px">Emisor: <b>' + esc(club.name || 'C.D. Probikes Morón') + '</b>' + (club.nif ? ' · NIF ' + esc(club.nif) : '') + (club.addr ? '<br>' + esc(club.addr) : '') + '</p>'
+      + '<div class="frm"><div class="row"><label>Correo que sale en la factura<input id="fcEmail" type="email" value="' + esc(c.email || '') + '"></label><label>Teléfono<input id="fcPhone" type="text" inputmode="tel" value="' + esc(c.phone || '') + '"></label></div>'
+      + '<label>IBAN de la cuenta del club (sale en la factura)<input id="fcIban" type="text" autocomplete="off" spellcheck="false" placeholder="ES00 0000 0000 0000 0000 0000" value="' + esc(ibanFmt(c.iban || '')) + '"></label>'
+      + '<label>Nota sobre la numeración (interna)<input id="fcNote" type="text" maxlength="200" value="' + esc(c.nextNote || '') + '"></label></div>'
+      + '<div class="qrow" style="margin-top:10px"><span>Próxima factura</span><span></span><span class="n"><b>' + esc(c.nextNumber || '—') + '</b></span></div>'
+      + '<div class="qrow"><span>Próxima rectificativa</span><span></span><span class="n"><b>' + esc(c.nextRectNumber || '—') + '</b></span></div>'
+      + '<p class="muted small" style="margin:4px 0 0">La numeración la lleva el servidor: es correlativa, sin huecos, y un número anulado no se vuelve a usar.</p>'
+      + '<div class="acts"><button id="fcSave" class="abtn go" type="button">Guardar ajustes</button><button id="fcClose" class="abtn link" type="button">Cerrar</button></div><div id="fcMsg2" class="msg"></div>'
+      + '<div class="sec" style="margin:18px 0 8px"><span>Logo de la factura</span></div>'
+      + '<p class="muted small" style="margin:0 0 8px">' + (c.logo ? 'Hay un logo guardado: sale arriba a la izquierda de la factura.' : 'Sin logo: la factura lleva el nombre del club en verde.') + ' PNG horizontal, fondo transparente o blanco, de 300 KB como mucho. El anterior se guarda en «_antiguos».</p>'
+      + '<label class="abtn link" style="cursor:pointer">Subir logo (PNG)<input id="fcLogo" type="file" accept="image/png" hidden></label><div id="fcLogoMsg" class="msg"></div>'
+      + '<div class="sec" style="margin:18px 0 8px"><span>Registro de facturación</span></div>'
+      + '<p class="muted small" style="margin:0 0 8px">Cada factura emitida o anulada deja un registro encadenado con su huella (preparado para VeriFactu). ' + (c.verifactuOn ? 'El envío a la Agencia Tributaria está activado.' : 'El envío a la Agencia Tributaria aún no está activo: hoy no es obligatorio.') + '</p>'
+      + '<button id="fcChain" class="abtn link" type="button">Comprobar la cadena de registros</button><div id="fcChainMsg" class="msg"></div>';
+    openModal();
+    $('fcClose').addEventListener('click', closeFix);
+    $('fcSave').addEventListener('click', function () {
+      var em = $('fcEmail').value.trim(), ph = $('fcPhone').value.trim(), ib = $('fcIban').value.toUpperCase().replace(/\s/g, '');
+      if (!mailOk(em)) { msg('fcMsg2', 'Escribe un correo válido.', false); return; }
+      if (ib && !ibanOk(ib)) { msg('fcMsg2', 'El IBAN no es válido: tiene que ser una cuenta española (ES y 22 cifras) con los dígitos de control correctos.', false); return; }
+      busy(true, 'Guardando…'); touch();
+      api({ action: 'adminInvoiceConfig', set: { email: em, phone: ph, iban: ib, nextNote: $('fcNote').value.trim() } }).then(function (res) {
+        busy(false);
+        if (!res || !res.ok) { msg('fcMsg2', srvErr(res, 'No se pudieron guardar los ajustes'), false); return; }
+        if (res.config) state.fac.cfg = res.config;
+        closeFix(); if (state.tab === 'fac') renderFac(); toast('Ajustes de facturación guardados.');
+      });
+    });
+    $('fcLogo').addEventListener('change', function () {
+      var f = this.files && this.files[0]; this.value = ''; if (!f) return;
+      if (f.type !== 'image/png') { msg('fcLogoMsg', 'Tiene que ser un PNG.', false); return; }
+      if (f.size > 300 * 1024) { msg('fcLogoMsg', 'Pesa ' + Math.round(f.size / 1024) + ' KB: como mucho 300 KB.', false); return; }
+      var fr = new FileReader();
+      fr.onload = function () {
+        busy(true, 'Subiendo el logo…'); touch();
+        api({ action: 'adminInvoiceLogo', dataUrl: String(fr.result) }).then(function (res) {
+          busy(false);
+          if (!res || !res.ok) { msg('fcLogoMsg', srvErr(res, 'No se pudo guardar el logo'), false); return; }
+          state.fac.cfg.logo = true; msg('fcLogoMsg', 'Logo guardado. Sale en las facturas que se emitan a partir de ahora.', true);
+        });
+      };
+      fr.readAsDataURL(f);
+    });
+    $('fcChain').addEventListener('click', function () {
+      busy(true, 'Comprobando la cadena…'); touch();
+      api({ action: 'adminInvoiceChainCheck' }).then(function (res) {
+        busy(false);
+        if (res && res.broken) { msg('fcChainMsg', 'La cadena está rota en la fila ' + res.broken.row + (res.broken.number ? ' (factura ' + res.broken.number + ')' : '') + ': alguien ha cambiado ese registro a mano en la hoja.', false); return; }
+        if (!res || !res.ok) { msg('fcChainMsg', srvErr(res, 'No se pudo comprobar'), false); return; }
+        msg('fcChainMsg', 'Todo correcto: ' + plural(Number(res.rows) || 0, 'registro comprobado', 'registros comprobados') + ', ninguno alterado.', true);
+      });
+    });
+  }
+  /** Atajo del Inicio: abre «Facturar» y la ventana de nueva factura. */
+  function nuevaFacturaEmitida() {
+    if (!v48()) { toast('Falta la versión 48 del servidor.'); return; }
+    selectTab('fac');
+    (state.facLoading || loadFac()).then(function () { if (state.fac) openInvoiceForm(facNewDraft()); });
   }
 
   /* ---------- pestaña Más ---------- */
@@ -2019,7 +2538,7 @@
       });
     });
   }
-  function renderAll() { state.frow = ''; renderPan(); renderRev(); if (!state.wide) renderLiq(); else $('tab-liq').innerHTML = '<p class="empty">En pantalla ancha, la liquidación está en la columna derecha de Revisar.</p>'; renderImp(); renderMas(); if (state.tab !== 'bj') state.bj = null; paintBjTab(); if (state.tab === 'bj') renderBj(); if (state.tab === 'his') loadHist(); try { document.dispatchEvent(new CustomEvent('admin:data')); } catch (e) {} }
+  function renderAll() { state.frow = ''; renderPan(); renderRev(); if (!state.wide) renderLiq(); else $('tab-liq').innerHTML = '<p class="empty">En pantalla ancha, la liquidación está en la columna derecha de Revisar.</p>'; renderImp(); renderMas(); if (state.tab !== 'bj') state.bj = null; paintBjTab(); if (state.tab === 'bj') renderBj(); if (state.tab === 'his') loadHist(); if (state.tab === 'fac' && state.fac) renderFac(); try { document.dispatchEvent(new CustomEvent('admin:data')); } catch (e) {} }
 
   /* ---------- teclado (solo escritorio) ---------- */
   function isTyping(t) { return !!(t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || (t.tagName === 'INPUT' && ['checkbox', 'radio', 'button', 'file', 'range'].indexOf(t.type) < 0))); }
@@ -2058,6 +2577,54 @@
   });
 
   /* ---------- servidor simulado (?mock=1) ---------- */
+  /* v48: datos de la facturación simulada (?mock=1). Todo inventado: clientes, NIF, correos y la cuenta (IBAN de ejemplo con dígitos de control válidos). */
+  var mockF = null;
+  function mockFac() {
+    if (mockF) return mockF;
+    var cli = function (id, name, nif, address, zip, city, province, email, contact, active) { return { id: id, name: name, nif: nif, address: address, zip: zip, city: city, province: province, country: 'España', email: email, phone: '', contact: contact, notes: '', active: active !== false }; };
+    var C = [cli('C001', 'Patrocinador Ejemplo S.L.', 'B12345674', 'C/ Ejemplo, 1', '41530', 'Morón de la Frontera', 'Sevilla', 'facturas@patrocinador-ejemplo.es', 'Persona de contacto A'),
+      cli('C002', 'Marca Demo S.L.U.', 'B87654323', 'Avda. de la Demostración, 22, 3.º B', '28001', 'Madrid', 'Madrid', 'administracion@marcademo.es', 'Persona de contacto B'),
+      cli('C003', 'Componentes Ficticios S.A.', 'A11111119', 'Polígono Inventado, nave 7', '46900', 'Torrent', 'Valencia', 'marketing@componentes-ficticios.es', ''),
+      cli('C004', 'Bebidas Inventadas S.L.', 'B22222228', 'C/ Sin Salida, 5', '21003', 'Huelva', 'Huelva', '', ''),
+      cli('C005', 'Cliente Antiguo S.L.', 'B33333337', 'C/ Vieja, 9', '41001', 'Sevilla', 'Sevilla', 'hola@clienteantiguo.es', '', false)];
+    var t = today(), d = function (n) { return isoAdd(t, n); }, L = function (ds, q, p) { return { descripcion: ds, cantidad: q, precio: p }; };
+    var F = function (id, n, st, date, c, lines, extra) { var x = Object.assign({ id: id, serie: '2027', number: n, state: st, date: date, opDate: 'Temporada 2027', due: isoAdd(date, 30), clientId: c.id, client: Object.assign({}, c), lines: lines, rate: 21, type: 'F1', rectifies: '', motivo: '', notes: '', internalNotes: '', pdfUrl: n ? 'https://drive.google.com/file/d/1DemoFactura' + n.replace(/\W/g, '') + '/view' : '', sentTo: '', sentAt: '', paidAt: '' }, extra || {});
+      var bs = 0; x.lines = x.lines.map(function (l) { var im = r2(l.cantidad * l.precio); bs = r2(bs + im); return Object.assign({ importe: im }, l); }); x.base = bs; x.tax = r2(bs * x.rate / 100); x.total = r2(bs + x.tax); return x; };
+    mockF = { clients: C, cfg: { email: 'facturas@ejemplo.es', phone: '600 000 000', iban: 'ES9121000418450200051332', nextNote: '', logo: true, verifactuOn: false },
+      inv: [F('FAC-D1', '2027-001', 'Cobrada', d(-40), C[0], [L('Patrocinio publicitario SCOTT-ISB 2027 · 1.er plazo', 1, 2000)], { sentTo: C[0].email, sentAt: d(-39) + ' 10:12', paidAt: d(-25) }),
+        F('FAC-D2', '2027-002', 'Anulada', d(-30), C[1], [L('Patrocinio publicitario SCOTT-ISB 2027', 1, 800)], { motivo: 'Emitida a nombre de otra empresa del grupo' }),
+        F('FAC-D3', '2027-003', 'Enviada', d(-20), C[1], [L('Patrocinio publicitario SCOTT-ISB 2027', 1, 800), L('Presencia de marca en la equipación', 1, 400)], { sentTo: C[1].email, sentAt: d(-19) + ' 09:40', cobroBanco: true }),
+        F('FAC-D4', '2027-004', 'Emitida', d(-10), C[2], [L('Patrocinio publicitario SCOTT-ISB 2027 · material técnico valorado', 1, 1500)]),
+        F('FAC-D5', '2027-005', 'Emitida', d(-5), C[0], [L('Patrocinio publicitario SCOTT-ISB 2027 · 2.º plazo', 1, 2000)]),
+        F('FAC-D6', '', 'Borrador', t, C[3], [L('Patrocinio publicitario SCOTT-ISB 2027', 1, 600)], { internalNotes: 'Falta confirmar el correo de administración' })] };
+    return mockF;
+  }
+  function mockFacNext(rect) { var mx = 0; mockFac().inv.forEach(function (x) { var m = /^(R?)2027-(\d+)$/.exec(String(x.number || '')); if (m && !!m[1] === !!rect) mx = Math.max(mx, Number(m[2])); }); return (rect ? 'R' : '') + '2027-' + ('00' + (mx + 1)).slice(-3); }
+  function mockFacCfg() { var c = mockFac().cfg; return { email: c.email, phone: c.phone, iban: c.iban, nextNote: c.nextNote, logo: !!c.logo, verifactuOn: !!c.verifactuOn, nextNumber: mockFacNext(false), nextRectNumber: mockFacNext(true), club: { name: 'C.D. Probikes Morón', nif: 'G04981965', addr: 'Dirección del club (demo)' } }; }
+  function mockFacSummary() {
+    var v = mockFac().inv, sin = v.filter(function (x) { return x.state === 'Emitida' || x.state === 'Enviada'; }), nums = v.filter(function (x) { return x.number && x.type !== 'R1'; }).map(function (x) { return x.number; }).sort();
+    return { borradores: v.filter(function (x) { return x.state === 'Borrador'; }).length, emitidasSinCobrar: sin.length, totalSinCobrar: r2(sin.reduce(function (a, x) { return a + x.total; }, 0)), ultimaNumero: nums[nums.length - 1] || '', nextNumber: mockFacNext(false) };
+  }
+  /** HTML sencillo de la vista previa (el bueno lo genera el servidor). */
+  function mockFacHtml(x, draft) {
+    var c = x.client, cf = mockFacCfg(), e = function (s) { return esc(s); }, eu = function (n) { return fmt(n) + ' &euro;'; };
+    var rect = x.type === 'R1', n = (rect ? cf.nextRectNumber : cf.nextNumber) + ' (provisional)';
+    return '<!doctype html><html><head><meta charset="utf-8"><style>body{font-family:Helvetica,Arial,sans-serif;color:#111;margin:0;padding:36px 40px;position:relative}'
+      + '.wm{position:fixed;top:40%;left:0;right:0;text-align:center;font-size:96px;font-weight:800;color:rgba(79,134,142,.13);transform:rotate(-24deg);letter-spacing:.08em}'
+      + '.hd{display:flex;justify-content:space-between;align-items:flex-start}.club{color:#4F868E;font-size:22px;font-weight:800}.fa{text-align:right}.fa h1{margin:0;font-size:13px;letter-spacing:.2em;color:#5B6770}.fa .n{font-size:24px;font-weight:800}.fa p{margin:2px 0;font-size:12px;color:#5B6770}'
+      + '.band{height:4px;background:#4F868E;margin:16px 0 18px}.cols{display:flex;gap:30px;font-size:12px}.cols div{flex:1}.cols b.t{display:block;color:#5B6770;font-size:10px;letter-spacing:.12em;margin-bottom:4px}'
+      + 'table{width:100%;border-collapse:collapse;margin-top:22px;font-size:12px}th{text-align:left;color:#5B6770;font-size:10px;letter-spacing:.08em;border-bottom:1px solid #ccc;padding:6px}td{padding:8px 6px;border-bottom:1px solid #eee}.r{text-align:right}'
+      + '.tot{margin:16px 0 0 auto;width:260px;font-size:13px}.tot div{display:flex;justify-content:space-between;padding:5px 8px}.tot .g{background:#4F868E;color:#fff;font-weight:800;font-size:15px}'
+      + '.rect{border:1px solid #4F868E;color:#2F5258;padding:8px 10px;font-size:12px;margin-top:14px}.pie{margin-top:26px;font-size:11px;color:#333}</style></head><body>'
+      + (draft ? '<div class="wm">BORRADOR</div>' : '')
+      + '<div class="hd"><div class="club">C.D. Probikes Mor&oacute;n<br><span style="font-size:12px;color:#5B6770;font-weight:400">SCOTT-ISB</span></div><div class="fa"><h1>' + (rect ? 'FACTURA RECTIFICATIVA' : 'FACTURA') + '</h1><div class="n">' + e(n) + '</div><p>Fecha de expedici&oacute;n: ' + e(dmy(x.date)) + '</p><p>Operaci&oacute;n: ' + e(isoOf(x.opDate) ? dmy(isoOf(x.opDate)) : x.opDate) + '</p>' + (x.due ? '<p>Vencimiento: ' + e(dmy(x.due)) + '</p>' : '') + '</div></div><div class="band"></div>'
+      + '<div class="cols"><div><b class="t">EMISOR</b>C.D. Probikes Mor&oacute;n<br>NIF G04981965<br>' + e(cf.club.addr) + '<br>' + e(cf.email) + ' &middot; ' + e(cf.phone) + '</div><div><b class="t">CLIENTE</b>' + e(c.name) + '<br>NIF ' + e(c.nif) + '<br>' + e(c.address) + '<br>' + e(c.zip + ' ' + c.city + (c.province ? ' (' + c.province + ')' : '')) + '</div></div>'
+      + (rect ? '<div class="rect">FACTURA RECTIFICATIVA (sustituci&oacute;n). Rectifica a la factura ' + e(x.rectifies) + '. Motivo: ' + e(x.motivo) + '</div>' : '')
+      + '<table><thead><tr><th>Descripci&oacute;n</th><th class="r">Cantidad</th><th class="r">Precio (sin IVA)</th><th class="r">Importe</th></tr></thead><tbody>' + x.lines.map(function (l) { return '<tr><td>' + e(l.descripcion) + '</td><td class="r">' + e(fmt(l.cantidad).replace(/,00$/, '')) + '</td><td class="r">' + eu(l.precio) + '</td><td class="r">' + eu(l.importe) + '</td></tr>'; }).join('') + '</tbody></table>'
+      + '<div class="tot"><div><span>Base imponible</span><span>' + eu(x.base) + '</span></div><div><span>IVA ' + x.rate + ' %</span><span>' + eu(x.tax) + '</span></div><div class="g"><span>Total</span><span>' + eu(x.total) + '</span></div></div>'
+      + (Number(x.rate) === 0 ? '<p class="pie"><b>Operaci&oacute;n exenta de IVA.</b> ' + e(x.notes) + '</p>' : (x.notes ? '<p class="pie">' + e(x.notes) + '</p>' : ''))
+      + '<div class="pie">Forma de pago: transferencia bancaria &middot; IBAN ' + e(ibanFmt(cf.iban)) + ' &middot; Indique el n&uacute;mero de factura en el concepto.</div></body></html>';
+  }
   var mock = null;
   function mockApi(b) {
     var LT = 'Leyenda de Tartessos · 21–24 ene', ME = 'Mediterranean Epic · 4 feb';
@@ -2124,6 +2691,82 @@
         rows.push(R(nid, d.person, d.date, e ? e.label : '', d.concept, d.supplier, Number(d.amount), d.person === 'Tarjeta empresa' ? 'No aplica' : 'Pendiente', '', { docType: d.docType, docNumber: d.docNumber, nif: d.nif, inClub: d.inClub, origin: 'Bandeja (' + rg.origin + ')', files: rg.url }));
         rg.status = 'Registrado'; rg.expense = nid; rg.resolved = stamp(); return ok({ id: nid }); }
     }
+    /* v48: facturación simulada. Clientes y datos inventados; nunca empresas ni personas reales. */
+    if (/^adminInvoice|^adminClient/.test(b.action)) {
+      var MF = mockFac(), fin = function (id) { return MF.inv.filter(function (x) { return x.id === id; })[0]; };
+      var calc = function (x) { var bs = 0; x.lines = (x.lines || []).map(function (l) { var q = Number(l.cantidad) || 0, p = Number(l.precio) || 0, im = r2(q * p); bs = r2(bs + im); return { descripcion: String(l.descripcion || ''), cantidad: q, precio: p, importe: im }; }); x.base = bs; x.tax = r2(bs * Number(x.rate) / 100); x.total = r2(bs + x.tax); return x; };
+      var item = function (x) { return { id: x.id, number: x.number, state: x.state, date: x.date, opDate: x.opDate, due: x.due, clientName: x.client.name, clientNif: x.client.nif, base: x.base, rate: x.rate, tax: x.tax, total: x.total, type: x.type, rectifies: x.rectifies, pdfUrl: x.pdfUrl, sentTo: x.sentTo, sentAt: x.sentAt, paidAt: x.paidAt, 'void': x.state === 'Anulada', motivo: x.motivo, cobroBanco: !!x.cobroBanco,
+        clientId: x.state === 'Borrador' ? x.clientId : undefined, lines: x.state === 'Borrador' ? x.lines : undefined, notes: x.state === 'Borrador' ? x.notes : undefined, internalNotes: x.state === 'Borrador' ? x.internalNotes : undefined }; };
+      var full = function (x) { return JSON.parse(JSON.stringify(x)); };
+      if (b.action === 'adminClientList') return ok({ clients: MF.clients.map(function (c) { return Object.assign({}, c); }) });
+      if (b.action === 'adminClientSave') {
+        var cc = b.client || {}; if (!String(cc.name || '').trim()) return bad('Falta la razón social');
+        if (normKey(cc.country || 'España') === 'ESPANA' && !nifOk(cc.nif)) return bad('NIF no válido: ' + (cc.nif || '(vacío)'));
+        var ex = cc.id ? MF.clients.filter(function (c) { return c.id === cc.id; })[0] : null;
+        if (cc.id && !ex) return bad('No existe el cliente ' + cc.id);
+        if (!ex) { ex = { id: 'C' + ('00' + (MF.clients.length + 1)).slice(-3) }; MF.clients.push(ex); }
+        ['name', 'nif', 'address', 'zip', 'city', 'province', 'country', 'email', 'phone', 'contact', 'notes'].forEach(function (k) { ex[k] = String(cc[k] == null ? '' : cc[k]).trim(); }); ex.active = cc.active !== false;
+        return ok({ client: Object.assign({}, ex) });
+      }
+      if (b.action === 'adminInvoiceConfig') {
+        if (b.set) { var st = b.set; if (st.iban && !ibanOk(st.iban)) return bad('IBAN no válido'); if (st.email != null && !mailOk(st.email)) return bad('Correo no válido');
+          ['email', 'phone', 'iban', 'nextNote'].forEach(function (k) { if (st[k] != null) MF.cfg[k] = String(st[k]); }); }
+        return ok({ config: mockFacCfg() });
+      }
+      if (b.action === 'adminInvoiceLogo') { if (!/^data:image\/png;base64,/.test(String(b.dataUrl || ''))) return bad('Tiene que ser un PNG'); if (String(b.dataUrl).length > 300 * 1024 * 1.37 + 40) return bad('El logo pesa más de 300 KB'); MF.cfg.logo = true; return ok({}); }
+      if (b.action === 'adminInvoiceList') return ok({ invoices: MF.inv.filter(function (x) { return x.state !== 'Borrador eliminado'; }).sort(function (a, c) { if ((a.state === 'Borrador') !== (c.state === 'Borrador')) return a.state === 'Borrador' ? -1 : 1; return String(a.number) < String(c.number) ? 1 : -1; }).map(item) });
+      if (b.action === 'adminInvoiceDraft' || b.action === 'adminInvoicePreview') {
+        var dr = b.draft || {}, cl = MF.clients.filter(function (c) { return c.id === dr.clientId; })[0];
+        if (!cl) return bad('Elige un cliente'); if (!Array.isArray(dr.lines) || !dr.lines.length) return bad('La factura necesita al menos una línea');
+        if ([21, 10, 4, 0].indexOf(Number(dr.rate)) < 0) return bad('Tipo de IVA no válido'); if (Number(dr.rate) === 0 && !String(dr.notes || '').trim()) return bad('Con IVA 0 % falta el motivo de la exención');
+        var old = dr.id ? fin(dr.id) : null; if (dr.id && (!old || old.state !== 'Borrador')) return bad('Solo se pueden cambiar los borradores');
+        var x = calc(Object.assign({ id: old ? old.id : 'FAC-' + Date.now().toString(36).toUpperCase(), serie: old ? old.serie : '2027', number: '', state: 'Borrador', type: old ? old.type : 'F1', rectifies: old ? old.rectifies : '', motivo: old ? old.motivo : '' }, { clientId: cl.id, client: Object.assign({}, cl), date: dr.date || today(), opDate: dr.opDate || '', due: dr.due || '', lines: dr.lines, rate: Number(dr.rate), notes: dr.notes || '', internalNotes: dr.internalNotes || '' }));
+        if (b.action === 'adminInvoicePreview') return ok({ html: mockFacHtml(x, true) });
+        if (old) MF.inv[MF.inv.indexOf(old)] = x; else MF.inv.push(x);
+        return ok({ draft: full(x) });
+      }
+      if (b.action === 'adminInvoiceIssue') {
+        var di = fin(b.id); if (!di || di.state !== 'Borrador') return bad('Solo se emiten borradores');
+        if (!MF.cfg.iban) return bad('Falta el IBAN en los ajustes de facturación');
+        var rx = di.type === 'R1', last = MF.inv.filter(function (x) { return x.number && (x.type === 'R1') === rx; }).reduce(function (a, x) { return x.date > a ? x.date : a; }, '');
+        if (last && di.date < last) return bad('La fecha de expedición no puede ser anterior a la de la última factura emitida de la serie (' + dmy(last) + ')');
+        di.number = rx ? mockFacCfg().nextRectNumber : mockFacCfg().nextNumber; di.state = 'Emitida'; di.client = Object.assign({}, MF.clients.filter(function (c) { return c.id === di.clientId; })[0] || di.client);
+        di.pdfUrl = 'https://drive.google.com/file/d/1DemoFactura' + di.number.replace(/\W/g, '') + '/view';
+        if (rx) { var orig = MF.inv.filter(function (x) { return x.number === di.rectifies; })[0]; if (orig) { orig.state = 'Anulada'; orig.motivo = 'Sustituida por ' + di.number; } }
+        return new Promise(function (res) { setTimeout(function () { res({ ok: true, invoice: item(di), pdfUrl: di.pdfUrl }); }, 500); });
+      }
+      if (b.action === 'adminInvoicePdf') {
+        var dp = fin(b.id); if (!dp || !dp.number) return bad('Esta factura no tiene PDF');
+        var t = 'Factura ' + dp.number + ' (demo)', pdf = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n4 0 obj<</Length ' + (44 + t.length) + '>>stream\nBT /F1 24 Tf 60 760 Td (' + t + ') Tj ET\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF';
+        return ok({ name: dp.number + ' - ' + dp.client.name + '.pdf', dataUrl: 'data:application/pdf;base64,' + btoa(pdf) });
+      }
+      if (b.action === 'adminInvoiceSend') {
+        var ds = fin(b.id); if (!ds || ['Emitida', 'Enviada', 'Cobrada'].indexOf(ds.state) < 0) return bad('Solo se envían facturas emitidas');
+        if (!mailsOk(b.to)) return bad('Correo no válido');
+        if (ds.state !== 'Cobrada') ds.state = 'Enviada'; ds.sentTo = b.to; ds.sentAt = stamp();
+        return new Promise(function (res) { setTimeout(function () { res({ ok: true, sentTo: b.to }); }, 500); });
+      }
+      if (b.action === 'adminInvoiceRectify') {
+        var dq = fin(b.id); if (!dq || ['Emitida', 'Enviada', 'Cobrada'].indexOf(dq.state) < 0) return bad('Solo se rectifican facturas emitidas');
+        if (!String(b.motivo || '').trim()) return bad('Indica el motivo');
+        var nr = calc({ id: 'FAC-R' + Date.now().toString(36).toUpperCase(), serie: 'R2027', number: '', state: 'Borrador', type: 'R1', rectifies: dq.number, motivo: String(b.motivo).trim(), clientId: dq.clientId, client: Object.assign({}, dq.client), date: today(), opDate: dq.opDate, due: isoAdd(today(), 30), lines: full(dq.lines), rate: dq.rate, notes: dq.notes, internalNotes: '' });
+        MF.inv.push(nr); return ok({ draft: full(nr) });
+      }
+      if (b.action === 'adminInvoiceVoid') {
+        var dv = fin(b.id); if (!dv) return bad('No existe la factura'); if (!String(b.motivo || '').trim()) return bad('Indica el motivo');
+        if (dv.state === 'Cobrada') return bad('Una factura cobrada se corrige con una rectificativa');
+        if (dv.state !== 'Emitida' && dv.state !== 'Enviada') return bad('Solo se anulan facturas emitidas');
+        dv.state = 'Anulada'; dv.motivo = String(b.motivo).trim(); return ok({});
+      }
+      if (b.action === 'adminInvoicePaid') {
+        var dpd = fin(b.id); if (!dpd || !dpd.number || dpd.state === 'Anulada') return bad('Esa factura no se puede marcar');
+        if (b.unset) { dpd.state = dpd.sentAt ? 'Enviada' : 'Emitida'; dpd.paidAt = ''; } else { dpd.state = 'Cobrada'; dpd.paidAt = b.paidAt || today(); }
+        return ok({});
+      }
+      if (b.action === 'adminInvoiceChainCheck') return ok({ rows: MF.inv.filter(function (x) { return x.number; }).length + MF.inv.filter(function (x) { return x.state === 'Anulada'; }).length });
+      if (b.action === 'adminInvoiceDeleteDraft') { var dd = fin(b.id); if (!dd || dd.state !== 'Borrador') return bad('Solo se eliminan borradores'); dd.state = 'Borrador eliminado'; return ok({}); }
+      return bad('Acción desconocida: ' + b.action);
+    }
     if (b.action === 'adminCodeRequest') return ok({ message: 'Si ese correo tiene acceso, te llegará un código en unos segundos (demo: 123456).' });
     if (b.action === 'adminCodeLogin') return b.code === '123456' ? ok({ session: 'demo', email: b.email, via: 'codigo', expires: '2026-12-31 20:00', remember: !!b.remember }) : bad('Código incorrecto. Te quedan 4 intentos.');
     if (b.action === 'adminKeyLogin') return ok({ session: 'demo', email: 'clave de emergencia', via: 'clave', expires: '2026-12-31 20:00' });
@@ -2149,7 +2792,7 @@
       var pres = { ok: true, items: bud.map(function (b) { return { partida: b[0], previsto: b[1], real: be[b[0]] ? be[b[0]].total : 0, dates: '', closing: '' }; }), totalPrevisto: bud.reduce(function (a, b) { return a + b[1]; }, 0) };
       /* demo: window.__mockOld = true simula el servidor antiguo (sin version ni novedades v38); window.__mockSync = true, volcado pendiente. El refresco con fresh:true tarda 600 ms, como una red real. */
       var old = !!window.__mockOld || /[?&]old=1/.test(location.search), syncP = !!window.__mockSync || /[?&]sync=1/.test(location.search); /* también ?mock=1&old=1 y ?mock=1&sync=1 */
-      var rep38 = old ? {} : { version: 46, cuadre: { ok: true, lastDate: '2026-12-10', items: [
+      var rep38 = old ? {} : { version: 48, facturacion: mockFacSummary(), cuadre: { ok: true, lastDate: '2026-12-10', items: [
         { k: 'extracto', title: 'Extracto del banco', st: 'ok', sub: 'último movimiento hace 5 días (2026-12-10) · saldo 12345 €', n: 0, list: [] },
         { k: 'banco', title: 'Movimientos del banco sin cruzar', st: 'warn', n: 2, sub: '2 por confirmar · entradas 99 € · salidas 15,06 €', list: [{ t: 'ABONO DE EJEMPLO', s: '2026-12-08', amount: 99, apunte: 501 }, { t: 'PAGO CON TARJETA DE EJEMPLO', s: '2026-12-01 · Falta la factura', amount: -15.06, apunte: 502 }] },
         { k: 'emitidas', title: 'Facturas emitidas sin cobrar', st: 'ok', n: 0, sub: 'todas cobradas', list: [] },
@@ -2365,5 +3008,5 @@
   var saved = '', savedLocal = false; try { saved = sessionStorage.getItem('ga.s') || ''; if (!saved) { saved = localStorage.getItem('ga.s') || ''; savedLocal = !!saved; } state.sinfo = JSON.parse(sessionStorage.getItem('ga.si') || localStorage.getItem('ga.si') || 'null'); } catch (e) {}
   if (MOCK) { state.sinfo = { email: 'demo@ejemplo.es', via: 'codigo', expires: '' }; login('demo', false, true); } else if (saved) login(saved, savedLocal, true);
   /* v47: el panel nuevo (panel.html) reutiliza este archivo y necesita leer el estado y algunas funciones. */
-  window.ADMIN = { nuevaFactura: nuevaFactura, state: state, selectTab: selectTab, reload: reload, refreshBg: refreshBg, budgetDev: budgetDev, readyOf: readyOf, docPending: docPending, loadDoc: loadDoc, curQuarter: curQuarter, fmt: fmt, esc: esc, plural: plural, daysText: daysText, normKey: normKey, r2: r2, logout: logout };
+  window.ADMIN = { nuevaFactura: nuevaFactura, nuevaFacturaEmitida: nuevaFacturaEmitida, v48: v48, state: state, selectTab: selectTab, reload: reload, refreshBg: refreshBg, budgetDev: budgetDev, readyOf: readyOf, docPending: docPending, loadDoc: loadDoc, curQuarter: curQuarter, fmt: fmt, esc: esc, plural: plural, daysText: daysText, normKey: normKey, r2: r2, logout: logout };
 })();

@@ -1,11 +1,11 @@
-/* Panel de administración (v47): capa visual sobre admin.js. Dibuja el Inicio (cifras, pendientes de atender,
+/* Panel de administración (v47; v48: «Facturar»): capa visual sobre admin.js. Dibuja el Inicio (cifras, pendientes de atender,
    presupuesto y plazos) a partir de los datos que admin.js ya tiene en window.ADMIN.state.rep, y maneja el menú lateral. */
 (function () {
   'use strict';
   var A = window.ADMIN; if (!A) return;
   var $ = function (id) { return document.getElementById(id); };
   var esc = A.esc, fmt = A.fmt, plural = A.plural;
-  var TABS = ['pan', 'rev', 'bj', 'liq', 'his', 'imp', 'mas', 'doc'];
+  var TABS = ['pan', 'rev', 'bj', 'liq', 'his', 'imp', 'mas', 'doc', 'fac'];
   var docPedido = false, inicioMostrado = false;
   var MOCK = /[?&]mock=1/.test(location.search);
 
@@ -87,6 +87,8 @@
     if (bj != null) k += kpi('bj', String(bj), 'En la bandeja', bj ? 'facturas por registrar' : 'bandeja vacía', bj ? 'aviso' : 'ok', 'bandeja');
     k += kpi('doc', docPend ? String(docPend.length) : '…', 'Personas con documentos pendientes', docPend ? (docPend.length ? 'falta algo obligatorio' : 'todos al día') : 'cargando…', docPend ? (docPend.length ? 'error' : 'ok') : 'neutro', 'documentos');
     k += kpi('pan', String(cqMal.length), 'Cosas que no cuadran', cqMal.length ? 'banco, presupuesto o cobros' : 'todo cuadrado', cqMal.length ? (cqMal.some(function (x) { return x.st === 'bad'; }) ? 'error' : 'aviso') : 'ok', 'banco');
+    var fa = r.facturacion; /* v48 */
+    if (fa && A.v48()) k += kpi('fac', String(Number(fa.emitidasSinCobrar) || 0), 'Facturación · sin cobrar', fmt(fa.totalSinCobrar) + ' € pendientes' + (Number(fa.borradores) ? ' · ' + plural(Number(fa.borradores), 'borrador', 'borradores') : '') + (fa.nextNumber ? ' · próxima ' + fa.nextNumber : ''), Number(fa.emitidasSinCobrar) ? 'aviso' : 'ok', 'facturar');
     if (pc != null) k += kpi('pan', pc + '<small>%</small>', 'Presupuesto consumido', fmt(real) + ' € de ' + fmt(prev) + ' €', pc > 100 ? 'error' : (pc > 85 ? 'aviso' : 'marca'), 'porcentaje', pc);
     k += kpi('liq', fmt(pendTot) + '<small>€</small>', 'Listo para liquidar', listos.length ? plural(listos.length, 'persona', 'personas') + ' · ' + fmt(pend) + ' € pendientes en total' : (pend ? fmt(pend) + ' € pendientes, sin revisar' : 'nada pendiente'), listos.length ? 'ok' : 'neutro', 'euro');
 
@@ -99,6 +101,7 @@
     if (club.length) P.push({ o: 1, h: fila('aviso', 'firmar', plural(club.length, 'documento espera', 'documentos esperan') + ' la firma del club', club.slice(0, 3).map(function (c) { return c.person + ' · ' + c.title; }).join(' · '), '', [{ ir: 'doc', texto: 'Firmar', icono: 'firmar', lleno: true }]) });
     if (docPend) docPend.slice(0, 6).forEach(function (p) { var n = A.docPending(p); P.push({ o: 2, h: fila('error', 'documentos', p.name, 'Le ' + (n === 1 ? 'falta 1 documento obligatorio' : 'faltan ' + n + ' documentos obligatorios') + (p.role === 'corredor' ? ' (corredor).' : ' (staff).'), '', [{ ir: 'doc', texto: 'Ver' }]) }); });
     if (docPend && docPend.length > 6) P.push({ o: 2, h: fila('neutro', 'documentos', '… y ' + (docPend.length - 6) + ' personas más con documentos pendientes', '', '', [{ ir: 'doc', texto: 'Documentación' }]) });
+    if (fa && A.v48() && Number(fa.borradores)) P.push({ o: 3, h: fila('neutro', 'facturar', plural(Number(fa.borradores), 'borrador de factura sin emitir', 'borradores de factura sin emitir'), 'No tienen número ni cuentan para el IVA hasta que se emiten.', '', [{ ir: 'fac', texto: 'Facturar' }]) });
     listos.forEach(function (l) { P.push({ o: 3, h: fila('ok', 'euro', l.n + ': ' + fmt(l.v) + ' € listos para liquidar', 'Gastos ya revisados. Liquidar solo anota el pago; el dinero se mueve desde el banco.', '', [{ ir: 'liq', texto: 'Liquidar' }]) }); });
     dl.forEach(function (d) { var n = Number(d.days); if (isNaN(n) || n > 20) return; P.push({ o: n < 0 ? 0 : (n <= 7 ? 1 : 3), h: fila(n < 0 ? 'error' : (n <= 7 ? 'aviso' : 'azul'), 'calendario', d.title, d.note || '', bonito(d.date) + ' · ' + A.daysText(n), [{ ir: 'imp', texto: 'Impuestos' }]) }); });
     (r.warnings || []).slice(0, 5).forEach(function (w) { P.push({ o: 1, h: fila('aviso', 'aviso', typeof w === 'string' ? w : (w.title || w.text || ''), typeof w === 'string' ? '' : (w.text || w.sub || ''), '', [{ ir: 'mas', texto: 'Más' }]) }); });
@@ -126,7 +129,7 @@
     var temporada = '<div class="mes-rejilla"><div class="mes-dato"><div class="v">' + fmt(gasto) + ' €</div><div class="l">Gastado con IVA</div><div class="s">' + plural(nDocs, 'gasto registrado', 'gastos registrados') + '</div></div><div class="mes-dato"><div class="v">' + emN + '</div><div class="l">Facturas emitidas</div></div><div class="mes-dato"><div class="v" style="font-size:1rem">' + iva + '</div><div class="l">IVA ' + esc(cqT) + '</div></div></div>';
 
     box.innerHTML = '<div class="cab-vista"><div><h1>' + saludo() + '</h1><span class="sub">' + fechaLarga() + (r.generated ? ' · datos de las ' + esc(String(r.generated).slice(11, 16)) + (r.cached ? ' (caché)' : '') : '') + '</span></div>'
-      + '<div class="acciones"><button type="button" class="btn medio blanco" data-ir="pan">' + ico('subir') + 'Subir extracto del banco</button><button type="button" class="btn medio blanco" id="btnNuevaFactura">' + ico('factura') + 'Nueva factura recibida</button><button type="button" class="btn medio primary" data-ir="rev">' + ico('check') + 'Revisar gastos</button></div></div>'
+      + '<div class="acciones"><button type="button" class="btn medio blanco" data-ir="pan">' + ico('subir') + 'Subir extracto del banco</button><button type="button" class="btn medio blanco" id="btnNuevaFactura">' + ico('factura') + 'Nueva factura recibida</button>' + (A.v48() ? '<button type="button" class="btn medio blanco" id="btnFacturaPat">' + ico('facturar') + 'Nueva factura a patrocinador</button>' : '') + '<button type="button" class="btn medio primary" data-ir="rev">' + ico('check') + 'Revisar gastos</button></div></div>'
       + '<div class="kpis-inicio">' + k + '</div>'
       + '<div class="inicio-rejilla"><div class="columna"><div class="tarjeta" id="listaPendientes"><div class="cab-tarjeta"><h2>Pendientes de atender' + (P.length ? ' <span class="insignia">' + P.length + '</span>' : '') + '</h2><button type="button" class="enlace-ver" data-ir="pan">Ver el panel completo</button></div><div class="lista-scroll">' + lista + '</div></div>'
       + '<div class="tarjeta"><div class="cab-tarjeta"><h2>Temporada 2027</h2><button type="button" class="enlace-ver" data-ir="his">Histórico</button></div>' + temporada + '</div></div>'
@@ -134,12 +137,14 @@
       + '<div class="tarjeta"><div class="cab-tarjeta"><h2>Próximos plazos</h2><button type="button" class="enlace-ver" data-ir="imp">Impuestos</button></div>' + plazos + '</div></div></div>';
     Array.prototype.forEach.call(box.querySelectorAll('[data-ir]'), function (b) { b.addEventListener('click', function () { irA(b.dataset.ir); }); });
     var nfb = $('btnNuevaFactura'); if (nfb) nfb.addEventListener('click', function () { A.nuevaFactura(); });
+    var nfp = $('btnFacturaPat'); if (nfp) nfp.addEventListener('click', function () { A.nuevaFacturaEmitida(); });
     insignias();
   }
 
   function alLlegarDatos() {
     cabecera(); insignias();
-    if (!inicioMostrado) { inicioMostrado = true; mostrarInicio(); } else if (!$('tab-ini').hidden) dibujarInicio();
+    /* v48: #facturar en la dirección abre directamente ese apartado (enlace directo y pruebas) */
+    if (!inicioMostrado) { inicioMostrado = true; if (/^#facturar$/.test(location.hash) && A.v48()) irA('fac'); else mostrarInicio(); } else if (!$('tab-ini').hidden) dibujarInicio();
   }
   document.addEventListener('admin:data', alLlegarDatos);
   /* si los datos llegaron antes de cargar este archivo (sesión recordada o demo), se dibuja ya */

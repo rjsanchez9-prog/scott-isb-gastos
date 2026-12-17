@@ -7,9 +7,9 @@
   <meta name="robots" content="noindex, nofollow">
   <title>Panel · Administración SCOTT-ISB</title>
   <link rel="icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=47.2">
-  <link rel="stylesheet" href="admin.css?v=47.3">
-  <link rel="stylesheet" href="panel.css?v=47.3">
+  <link rel="stylesheet" href="styles.css?v=48.0">
+  <link rel="stylesheet" href="admin.css?v=48.0">
+  <link rel="stylesheet" href="panel.css?v=48.0">
 </head>
 <body class="panel">
   <!-- Iconos de línea propios (SVG), sin librerías externas -->
@@ -35,6 +35,7 @@
       <symbol id="i-firmar" viewBox="0 0 24 24"><path d="M4 20c4-1 6-2 8.5-4.5L19 9a2.1 2.1 0 0 0-3-3l-6.5 6.5C7 15 6 17 5 20z"/><path d="m13 8 3 3"/></symbol>
       <symbol id="i-usuario" viewBox="0 0 24 24"><circle cx="12" cy="9" r="3.5"/><path d="M5 19.5c0-3.5 3-6 7-6s7 2.5 7 6"/></symbol>
       <symbol id="i-der" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+      <symbol id="i-facturar" viewBox="0 0 24 24"><path d="M7.5 3.5H14l5 5V19a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M14 3.5V9h5"/><path d="M14.6 12.4a3 3 0 1 0 0 4.2"/><path d="M8.8 13.8h3.6M8.8 15.4h3.6"/></symbol>
     </defs>
   </svg>
 
@@ -79,6 +80,7 @@
         <button class="tab" data-tab="rev" type="button"><svg class="ico"><use href="#i-check"/></svg><span class="texto">Revisar</span><span class="insignia" data-de="nRev"></span><span id="nRev" class="cont"></span></button>
         <button class="tab" data-tab="bj" type="button" hidden><svg class="ico"><use href="#i-bandeja"/></svg><span class="texto">Bandeja</span><span class="insignia" data-de="nBj"></span><span id="nBj" class="cont"></span></button>
         <button class="tab" data-tab="liq" type="button"><svg class="ico"><use href="#i-euro"/></svg><span class="texto">Liquidar</span></button>
+        <button class="tab" data-tab="fac" type="button" hidden><svg class="ico"><use href="#i-facturar"/></svg><span class="texto">Facturar</span></button>
         <button class="tab" data-tab="doc" type="button" hidden><svg class="ico"><use href="#i-documentos"/></svg><span class="texto">Documentación</span><span class="insignia" data-de="nDoc"></span><span id="nDoc" class="cont"></span></button>
         <button class="tab" data-tab="his" type="button"><svg class="ico"><use href="#i-tabla"/></svg><span class="texto">Histórico</span></button>
         <button class="tab" data-tab="imp" type="button"><svg class="ico"><use href="#i-porcentaje"/></svg><span class="texto">Impuestos</span></button>
@@ -110,6 +112,7 @@
         <div id="tab-imp" hidden></div>
         <div id="tab-mas" hidden></div>
         <div id="tab-doc" hidden></div>
+        <div id="tab-fac" hidden></div>
       </main>
     </div>
   </div>
@@ -120,7 +123,7 @@
   <div id="toast" class="toast" hidden></div>
 
   <script src="config.js"></script>
-  <script src="admin.js?v=47.3"></script>
-  <script src="panel.js?v=47.3"></script>
+  <script src="admin.js?v=48.0"></script>
+  <script src="panel.js?v=48.0"></script>
 </body>
 </html>
