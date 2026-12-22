@@ -9,7 +9,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var PW_DAYS = 30, RETRY_MIN = [1, 2, 5, 15, 60], MAX_TRIES = 6, AI_MAX_SIDE = 1600; // la clave caduca a los 30 días; la cola reintenta con espera creciente
   var state = { team: null, password: '', pins: {}, salary: false, config: null, files: [], force: false, clientId: '', offline: false, flushing: false, again: false, eventManual: false, ivaAuto: false, clubAuto: false, clubPrev: '', pinWarned: false, pwWarned: false,
-    review: false, supAuto: false, uploading: false, sending: '', qOpen: false, updateShown: false }; // review: resumen tras la lectura · supAuto: concepto sugerido por el proveedor · sending: gasto de la cola en envío · qOpen: panel de la cola abierto
+    review: false, supAuto: false, uploading: false, sending: '', sendTxt: '', submitting: false, doneId: '', qOpen: false, updateShown: false }; // review: resumen tras la lectura · supAuto: concepto sugerido por el proveedor · sending: gasto de la cola en envío · qOpen: panel de la cola abierto
   var ai = { seq: 0, timer: null, touched: {}, tag: {}, doubt: {}, view: 'none', data: null, filling: false, firstKey: '', read: false }; // lectura automática del papel
 
   /* ---------- utilidades ---------- */
@@ -112,19 +112,24 @@
 
   /* ---------- cola local (IndexedDB, con respaldo en memoria) ---------- */
   var memQ = [];
-  function idb() { return new Promise(function (res, rej) { if (!window.indexedDB) return rej(new Error('sin IndexedDB')); var r = indexedDB.open('gx-queue', 1); r.onupgradeneeded = function () { r.result.createObjectStore('q', { keyPath: 'clientId' }); }; r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); }; }); }
-  function qOp(mode, fn) { return idb().then(function (db) { return new Promise(function (res, rej) { var tx = db.transaction('q', mode), r = fn(tx.objectStore('q')); tx.oncomplete = function () { res(r && r.result); }; tx.onerror = function () { rej(tx.error); }; }); }); }
-  function qPut(item) { return qOp('readwrite', function (s) { return s.put(item); }).catch(function () { memQ = memQ.filter(function (x) { return x.clientId !== item.clientId; }); memQ.push(item); }); }
-  function qDel(id) { return qOp('readwrite', function (s) { return s.delete(id); }).catch(function () { memQ = memQ.filter(function (x) { return x.clientId !== id; }); }); }
-  function qAll() { return qOp('readonly', function (s) { return s.getAll(); }).then(function (r) { return (r || []).concat(memQ); }).catch(function () { return memQ.slice(); }); }
+  function idb() { return new Promise(function (res, rej) { if (!window.indexedDB) return rej(new Error('sin IndexedDB')); var r = indexedDB.open('gx-queue', 1); r.onupgradeneeded = function () { r.result.createObjectStore('q', { keyPath: 'clientId' }); }; r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); }; r.onblocked = function () { rej(new Error('IndexedDB ocupada')); }; }); }
+  function qOp(mode, fn) { return idb().then(function (db) { return new Promise(function (res, rej) { var tx = db.transaction('q', mode), r = fn(tx.objectStore('q')); tx.oncomplete = function () { res(r && r.result); }; tx.onerror = function () { rej(tx.error); }; tx.onabort = function () { rej(tx.error || new Error('IndexedDB: guardado interrumpido')); }; }); }); } // onabort: con el móvil lleno solo llega este aviso
+  function memDel(id) { memQ = memQ.filter(function (x) { return x.clientId !== id; }); }
+  function qPut(item) { return qOp('readwrite', function (s) { return s.put(item); }).then(function () { memDel(item.clientId); }).catch(function () { memQ = memQ.filter(function (x) { return x.clientId !== item.clientId; }); memQ.push(item); }); }
+  function qSaved(id) { return qOp('readonly', function (s) { return s.get(id); }).then(function (r) { return !!r; }).catch(function () { return false; }); } // ¿está de verdad en el disco del móvil?
+  function qDel(id) { return qOp('readwrite', function (s) { return s.delete(id); }).catch(function () {}).then(function () { memDel(id); }); }
+  function qAll() { return qOp('readonly', function (s) { return s.getAll(); }).then(function (r) { return (r || []).concat(memQ); }).catch(function () { return memQ.slice(); }).then(function (l) { return l.filter(function (i) { return (i.env || '') === (CFG.env || ''); }); }); } // los gastos de la página de pruebas y los reales nunca se mezclan
 
   // Cola visible: chip «N en cola» en la cabecera (ámbar; rojo si hay errores) y panel con cada gasto, su estado y botones por gasto.
   function queueStatus(i, now) {
-    if (state.sending === i.clientId) return { t: 'Enviando…', c: 'send' };
+    if (state.sending === i.clientId) return { t: state.sendTxt || 'Enviando…', c: 'send' };
+    if (otherOwner(i)) return { t: 'Lo guardó ' + i.by + ': se enviará cuando entre con su cuenta', c: '' };
     if (i.failedMsg) return { t: 'Error: ' + i.failedMsg, c: 'err' };
-    if (i.nextTry > now) return { t: 'Esperando cobertura · próximo intento en ' + Math.max(1, Math.ceil((i.nextTry - now) / 60000)) + ' min', c: '' };
+    if (i.nextTry > now) return { t: (i.srvFail ? 'El servidor no ha respondido bien' : 'Esperando cobertura') + ' · próximo intento en ' + Math.max(1, Math.ceil((i.nextTry - now) / 60000)) + ' min', c: '' };
     return { t: navigator.onLine ? 'Pendiente de enviar' : 'Esperando cobertura', c: '' };
   }
+  /** Gasto guardado por otra persona con su cuenta en este mismo móvil: no se envía con la sesión de quien esté ahora (quedaría a nombre equivocado). */
+  function otherOwner(i) { return !!(i.by && state.team && i.by !== state.team.name); }
   function renderQueue() {
     qAll().then(function (items) {
       var b = $('queueBanner'), chip = $('queueChip');
@@ -136,7 +141,7 @@
       chip.setAttribute('aria-label', items.length + ' gasto' + (items.length > 1 ? 's' : '') + ' en cola' + (failed.length ? ', ' + failed.length + ' con error' : '') + '. Ver la lista');
       chip.setAttribute('aria-expanded', state.qOpen ? 'true' : 'false');
       var txt = '';
-      if (wait) txt += wait + ' gasto' + (wait > 1 ? 's' : '') + ' guardado' + (wait > 1 ? 's' : '') + ' en el móvil, pendiente' + (wait > 1 ? 's' : '') + ' de enviar: se envían solos con cobertura.' + (next ? ' Próximo intento en ' + Math.max(1, Math.ceil((next - now) / 60000)) + ' min.' : '');
+      if (wait) txt += wait + ' gasto' + (wait > 1 ? 's' : '') + ' guardado' + (wait > 1 ? 's' : '') + ' en el móvil, pendiente' + (wait > 1 ? 's' : '') + ' de enviar: se envían solos.' + (next ? ' Próximo intento en ' + Math.max(1, Math.ceil((next - now) / 60000)) + ' min.' : '');
       if (failed.length) txt += (txt ? ' ' : '') + failed.length + ' con error: revisa el motivo y pulsa Reintentar o Descartar.';
       $('queueText').textContent = txt;
       items.sort(function (a, b2) { return (a.savedAt || 0) - (b2.savedAt || 0); });
@@ -247,6 +252,18 @@
     state.team = o; try { (remember || lsGet('gx.ts') ? localStorage : sessionStorage).setItem('gx.ts', JSON.stringify(o)); } catch (e) {}
     if (res.config) lsSet('gx.cfg', JSON.stringify(res.config));
     startSession('', res.config || JSON.parse(lsGet('gx.cfg') || 'null'), !res.config);
+  }
+  /** Comprueba la sesión guardada sin hacer esperar. Caducada -> api() ya vuelve al acceso (teamLost). Si han cambiado las listas o el papel de la persona, se aplican (con un gasto a medias, la próxima vez que se abra). */
+  function checkTeam(token) {
+    api({ action: 'teamMe' }).then(function (r) {
+      if (!state.team || state.team.t !== token || !r || !r.ok) return; // un fallo pasajero del servidor no echa a nadie
+      var o = state.team, role = r.me.role || 'staff', changed = o.name !== r.me.name || o.role !== role, cfgNew = r.config && JSON.stringify(r.config) !== JSON.stringify(state.config);
+      o.name = r.me.name; o.role = role; o.salary = !!r.me.salary;
+      try { (lsGet('gx.ts') ? localStorage : sessionStorage).setItem('gx.ts', JSON.stringify(o)); } catch (e) {}
+      if (r.config) lsSet('gx.cfg', JSON.stringify(r.config));
+      if (changed) startSession('', r.config || state.config, false);
+      else if (cfgNew && role !== 'corredor' && !formDirty() && !state.submitting && $('doneView').hidden && $('mineView').hidden) { state.config = r.config; initForm(); }
+    }).catch(function (e) { if (e && e.network) { state.offline = true; toast('Sin cobertura: puedes registrar gastos, se enviarán después.'); } });
   }
   function teamLost(msg) {
     var em = $('teamEmail').value || lsGet('gx.email') || '';
@@ -1028,7 +1045,7 @@
   var STEP_OF = { btnCamera: 1, person: 2, pin: 2, event: 2, date: 3, amount: 3, concept: 4, ivaRate: 5, mb21: 5, inClub: 5, irpfRate: 5, irpfOther: 5, docType: 6, supplier: 6, docNumber: 6, nif: 6 };
   function eventLabel() { return $('event').options[$('event').selectedIndex].textContent; }
   function submit(ev) {
-    ev.preventDefault();
+    ev.preventDefault(); if (state.submitting) return;
     var err = validate(), box = $('formError');
     if (err.length) {
       box.textContent = err.map(function (e) { return '• ' + e[1] + (STEP_OF[e[0]] ? ' (paso ' + STEP_OF[e[0]] + ')' : ''); }).join('\n'); box.style.whiteSpace = 'pre-line'; box.hidden = false;
@@ -1045,33 +1062,73 @@
       files: filesPayload()
     };
     var info = { who: payload.data.person, eventId: payload.data.eventId, label: eventLabel(), amount: fmt(a), reimb: $('person').options[$('person').selectedIndex].dataset.reimb !== '0', sup: $('person').options[$('person').selectedIndex].dataset.sup === '1' };
-    if (state.offline || !navigator.onLine) return saveLocal(payload, info);
+    // v51: el gasto se guarda en el móvil (la misma cola de «sin cobertura»), se confirma al momento y se sube en segundo plano.
+    state.submitting = true;
+    var id = state.clientId, off = !navigator.onLine, late = false;
+    var timer = setTimeout(function () { late = true; state.submitting = false; submitDirect(ev, payload, info); }, 6000); // el móvil no contesta al guardar: se sube como siempre (el identificador evita duplicados)
+    saveLocal(payload, info, off, function () { return late; }).then(function (ok) {
+      if (late) return; clearTimeout(timer); state.submitting = false;
+      if (ok) { if (!off) flushQueue(); return; }
+      submitDirect(ev, payload, info); // el móvil no deja guardar (memoria llena, modo privado…): se sube como siempre, sin cerrar la página
+    }, function () { if (late) return; clearTimeout(timer); state.submitting = false; state.clientId = id; submitDirect(ev, payload, info); });
+  }
+  /** Subida con la pantalla bloqueada: solo si el móvil no ha podido guardar el gasto. */
+  function submitDirect(ev, payload, info) {
+    var box = $('formError');
     busy(true, 'Subiendo gasto… no cierres la página'); busyProgress(0, 1, false); state.uploading = true;
     api(Object.assign({ password: state.password, pin: needsPin() ? $('pin').value.trim() : '', force: state.force }, payload), busyProgress).then(function (res) {
-      state.uploading = false; busy(false); state.force = false;
-      if (res && res.pinError) { box.textContent = res.error; box.hidden = false; $('pinStatus').textContent = res.error; setCollapsed(2, false); $('pin').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
-      if (res && res.duplicate) { if (window.confirm(res.message + '\n\n¿Subirlo de todas formas?')) { state.force = true; submit(ev); } return; }
-      if (!res || !res.ok) { box.textContent = (res && res.error) || 'No se pudo guardar. Inténtalo de nuevo.'; box.hidden = false; return; }
-      if (needsPin()) { state.pins[payload.data.person] = $('pin').value.trim(); savePins(); } state.clientId = ''; rememberSupplier(payload.data.supplier, payload.data.concept); done(info, res.reimbursable !== false, false, !!res.auto);
-    }).catch(function (e) {
       state.uploading = false; busy(false);
-      if (e && e.network) saveLocal(payload, info); else { state.force = false; box.textContent = 'Error: ' + (e && e.message); box.hidden = false; }
+      if (res && res.sessionError) return;
+      if (res && res.pinError) { state.force = false; box.textContent = res.error; box.hidden = false; $('pinStatus').textContent = res.error; setCollapsed(2, false); $('pin').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+      if (res && res.duplicate) { state.force = false; if (window.confirm(res.message + '\n\n¿Subirlo de todas formas?')) { state.force = true; submitDirect(ev, payload, info); } return; }
+      state.force = false;
+      if (!res || !res.ok) { box.textContent = (res && res.error) || 'No se pudo guardar. Inténtalo de nuevo.'; box.hidden = false; return; }
+      if (needsPin()) { state.pins[payload.data.person] = $('pin').value.trim(); savePins(); } state.clientId = ''; rememberSupplier(payload.data.supplier, payload.data.concept); mine.res = null; qDel(payload.clientId).then(renderQueue); done(info, res.reimbursable !== false, false, !!res.auto);
+    }).catch(function (e) {
+      state.uploading = false; busy(false); state.force = false;
+      box.textContent = 'No se ha podido enviar (' + ((e && e.message) || 'error') + ') y este móvil no deja guardarlo para después. No cierres la página y vuelve a pulsar Enviar.'; box.hidden = false;
     });
   }
-  function saveLocal(payload, info) {
-    var item = Object.assign({ savedAt: Date.now(), info: info, pin: needsPin() ? $('pin').value.trim() : '', tries: 0, nextTry: 0, forceSend: !!state.force }, payload); // el PIN escrito sin cobertura viaja con el gasto; si ya confirmó el duplicado, se envía forzado
-    state.force = false;
-    return qPut(item).then(function () { state.clientId = ''; rememberSupplier(payload.data.supplier, payload.data.concept); done(info, info.reimb, true); renderQueue(); });
+  /** Guarda el gasto en la cola y lo confirma en pantalla. Devuelve false si no ha quedado escrito en el móvil. */
+  function saveLocal(payload, info, off, isLate) {
+    var item = Object.assign({ savedAt: Date.now(), info: info, env: CFG.env || '', by: state.team ? state.team.name : '', pin: needsPin() ? $('pin').value.trim() : '', tries: 0, nextTry: 0, forceSend: !!state.force }, payload); // el PIN escrito viaja con el gasto; si ya confirmó el duplicado, se envía forzado
+    return qPut(item).then(function () { return qSaved(item.clientId); }).then(function (ok) {
+      if (isLate()) return ok;
+      if (!ok && !off) return qDel(item.clientId).then(function () { return false; });
+      state.force = false; state.clientId = ''; rememberSupplier(payload.data.supplier, payload.data.concept);
+      done(info, info.reimb, off ? true : 'sending'); state.doneId = item.clientId; renderQueue(); return true;
+    });
+  }
+  /** Resultado de un envío en segundo plano: actualiza la pantalla de confirmación si sigue abierta en ese gasto; si no, avisa. kind: ok | wait | err. Devuelve true si se ha visto en la pantalla. */
+  function sendResult(it, kind, res) {
+    var here = state.doneId === it.clientId && !$('doneView').hidden;
+    if (kind === 'ok') { mine.res = null; if (!$('mineView').hidden && mine.person) loadMine(); }
+    if (!here) { if (kind === 'err') toast('Un gasto no se ha podido enviar: míralo en «en cola», arriba.'); return false; }
+    if (kind === 'ok') { done(it.info, res.reimbursable !== false, false, !!res.auto); return true; }
+    if (kind === 'wait') { if (it.srvFail) $('doneNote').textContent = 'El servidor no ha respondido bien. El gasto está guardado en el móvil y se volverá a intentar solo.'; else done(it.info, it.info.reimb, true); state.doneId = it.clientId; return true; }
+    $('doneIcon').innerHTML = icon('warn', 38); $('doneTitle').textContent = 'No se ha podido enviar';
+    $('doneNote').textContent = it.failedMsg + '. Sigue guardado en el móvil: puedes corregirlo ahora o verlo en «en cola», arriba.'; $('doneNote').hidden = false; $('doneAuto').hidden = true; fixBtn(state.files.length > 0 && !(it.tries >= MAX_TRIES)); // tras varios cortes de red el servidor podría tenerlo ya: corregirlo aquí no lo cambiaría
+    return true;
+  }
+  function fixBtn(on) { var b = $('fixSendBtn'); if (b) b.hidden = !on; }
+  /** «Volver y corregirlo»: el gasto sale de la cola y el formulario sigue como estaba, con el mismo identificador. */
+  function fixSend() {
+    var id = state.doneId; if (!id || state.sending === id) return;
+    qAll().then(function (items) {
+      var it = items.filter(function (i) { return i.clientId === id; })[0]; if (!it) return;
+      return qDel(id).then(function () { state.doneId = ''; state.clientId = id; $('formError').textContent = it.failedMsg || ''; $('formError').hidden = !it.failedMsg; if (it.pinFail) setCollapsed(2, false); show('formView'); renderQueue(); });
+    });
   }
   function done(info, reimb, local, auto) {
     clearTimeout(ai.timer); ai.seq++; // ya no hace falta ninguna lectura pendiente
     rememberEvent(info.who, info.eventId);
-    $('doneIcon').innerHTML = icon(local ? 'clock' : 'check', 38);
-    $('doneTitle').textContent = local ? 'Guardado en el móvil' : 'Gasto guardado';
+    var sending = local === 'sending'; state.doneId = ''; fixBtn(false);
+    $('doneIcon').innerHTML = icon(sending ? 'check' : (local ? 'clock' : 'check'), 38);
+    $('doneTitle').textContent = sending ? 'Guardado: se está enviando' : (local ? 'Guardado en el móvil' : 'Gasto enviado');
     $('doneSummary').textContent = info.who + ' · ' + info.label + ' · ' + info.amount + ' €';
     var n = $('doneNote');
     var ios = /iPhone|iPad|iPod/.test(navigator.userAgent) && !(window.navigator.standalone);
-    n.textContent = local ? 'No hay cobertura: se enviará automáticamente en cuanto la recuperes (mantén la app instalada o abierta una vez con señal).' + (ios ? ' En iPhone, añade esta web a la pantalla de inicio (Compartir → Añadir a pantalla de inicio): si no, el móvil puede borrar los pendientes pasados unos días.' : '')
+    n.textContent = sending ? 'Ya puedes seguir: la foto se sube sola en segundo plano. Si cierras la app antes de que termine, se enviará al volver a abrirla.' : local ? 'No hay cobertura: se enviará automáticamente en cuanto la recuperes (mantén la app instalada o abierta una vez con señal).' + (ios ? ' En iPhone, añade esta web a la pantalla de inicio (Compartir → Añadir a pantalla de inicio): si no, el móvil puede borrar los pendientes pasados unos días.' : '')
       : (info.sup ? 'Factura de proveedor registrada: queda pendiente de pago por el club.' : (reimb ? 'Queda pendiente de liquidar a ' + info.who + '.' : 'Gasto de tarjeta del club: registrado para el IVA, sin liquidación.'));
     n.hidden = false; $('doneAuto').hidden = !(auto && !local); show('doneView');
   }
@@ -1091,9 +1148,9 @@
     state.flushing = true;
     return qAll().then(function (items) {
       var sent = 0, badPins = {}, now = Date.now();
-      return items.filter(function (i) { return !i.failedMsg && !(i.nextTry > now); }).reduce(function (p, it) { // los que esperan su turno (espera creciente) se saltan
+      return items.filter(function (i) { return !i.failedMsg && !(i.nextTry > now) && !otherOwner(i); }).reduce(function (p, it) { // los que esperan su turno (espera creciente) se saltan
         return p.then(function (stop) {
-          if (stop) return true;
+          if (stop || !(state.password || state.team) || otherOwner(it)) return true; // sin sesión (se ha cerrado a mitad) no se envía nada
           var pinV = it.pin || state.pins[it.data.person] || '';
           if (!state.team && !pinV && personNeedsPin(it.data.person)) { // sin PIN no se envía (cada intento vacío cuenta como fallo y bloquea); el aviso, una vez por sesión, y no frena a los demás
             if (!state.pinWarned) { state.pinWarned = true; toast('Falta el PIN de ' + it.data.person + ': ábrelo en «Subir gasto» y escríbelo para enviar los pendientes.'); }
@@ -1101,26 +1158,32 @@
           }
           var bad = it.data.person + '|' + pinV;
           if (badPins[bad]) return failPin(it).then(function () { return false; }); // mismo PIN que ya falló: no se vuelve a probar (evita bloquear el PIN)
-          var body = Object.assign({}, it, { password: state.password, pin: pinV, force: !!it.forceSend }); delete body.info; delete body.savedAt; delete body.dupe; delete body.forceSend; delete body.failedMsg; delete body.pinFail; delete body.tries; delete body.nextTry;
-          state.sending = it.clientId; renderQueue(); // el panel de la cola muestra «Enviando…» en ese gasto
-          return api(body).then(function (res) {
+          var body = Object.assign({}, it, { password: state.password, pin: pinV, force: !!it.forceSend }); delete body.info; delete body.savedAt; delete body.dupe; delete body.forceSend; delete body.failedMsg; delete body.pinFail; delete body.tries; delete body.nextTry; delete body.by; delete body.srvFail; delete body.env;
+          state.sending = it.clientId; state.sendTxt = ''; renderQueue(); // el panel de la cola muestra «Enviando…» en ese gasto
+          return api(body, sendProgress).then(function (res) { // con progreso: el tiempo de espera cuenta desde el último avance, no desde el principio (fotos grandes con mala cobertura)
             state.sending = '';
-            if (res && res.ok) { sent++; return qDel(it.clientId).then(function () { return false; }); }
-            if (res && res.duplicate) { it.failedMsg = 'Posible duplicado (' + (res.message || 'ya hay un gasto igual') + ')'; it.dupe = true; return qPut(it).then(function () { return false; }); }
-            if (res && res.pinError) { badPins[bad] = 1; return failPin(it).then(function () { return false; }); }
+            if (res && res.ok) { if (it.pin && !state.team) { state.pins[it.data.person] = it.pin; savePins(); } return qDel(it.clientId).then(function () { if (!sendResult(it, 'ok', res)) sent++; return false; }); }
+            if (res && res.sessionError) return true; // la sesión ha caducado: el gasto se queda pendiente para cuando vuelva a entrar
+            if (res && res.duplicate) { it.failedMsg = 'Posible duplicado (' + (res.message || 'ya hay un gasto igual') + ')'; it.dupe = true; return qPut(it).then(function () { sendResult(it, 'err'); return false; }); }
+            if (res && res.pinError) { badPins[bad] = 1; return failPin(it).then(function () { sendResult(it, 'err'); return false; }); }
             if (res && /Clave incorrecta/.test(res.error || '')) { if (!state.pwWarned) { state.pwWarned = true; sessionLost('La clave del equipo ha cambiado: vuelve a entrar con la nueva para enviar los gastos pendientes.'); } return true; }
-            it.failedMsg = (res && res.error) || 'Error'; return qPut(it).then(function () { return false; });
+            if (res && /^Error del servidor/.test(res.error || '')) { var se = new Error(res.error); se.server = true; throw se; } // fallo pasajero de Google: se reintenta solo
+            it.failedMsg = (res && res.error) || 'Error'; return qPut(it).then(function () { sendResult(it, 'err'); return false; });
           }).catch(function (e) {
             state.sending = '';
-            if (e && e.server) { it.failedMsg = e.message; return qPut(it).then(function () { return false; }); } // fallo del servidor: queda con error, sin reintentos automáticos
-            state.offline = false; // sin cobertura: espera creciente (1, 2, 5, 15, 60 min) y, tras varios intentos, se para hasta que la persona pulse Reintentar
+            state.offline = false; it.srvFail = !!(e && e.server); // sin cobertura o fallo pasajero del servidor (el identificador evita duplicados): espera creciente (1, 2, 5, 15, 60 min) y, tras varios intentos, se para hasta que la persona pulse Reintentar
             it.tries = (it.tries || 0) + 1; it.nextTry = Date.now() + RETRY_MIN[Math.min(it.tries - 1, RETRY_MIN.length - 1)] * 60000;
             if (it.tries >= MAX_TRIES) it.failedMsg = 'No se ha podido enviar tras varios intentos: pulsa Reintentar';
-            return qPut(it).then(function () { return true; });
+            return qPut(it).then(function () { sendResult(it, it.failedMsg ? 'err' : 'wait'); return !it.srvFail; });
           });
         });
       }, Promise.resolve(false)).then(function () { if (sent) toast(sent + ' gasto' + (sent > 1 ? 's' : '') + ' enviado' + (sent > 1 ? 's' : '') + ' desde el móvil'); });
     }).catch(function () {}).then(function () { state.flushing = false; state.sending = ''; renderQueue(); if (state.again) { state.again = false; return flushQueue(); } });
+  }
+  function sendProgress(loaded, total, saving) { // «Enviando… 40 %» en el panel de la cola, sin redibujarlo entero
+    var t = saving || (total > 0 && loaded >= total) ? 'Guardando en Drive…' : 'Enviando… ' + (total > 0 ? Math.floor(loaded / total * 100) : 0) + ' %';
+    if (t === state.sendTxt) return; state.sendTxt = t;
+    if (state.qOpen && state.sending) Array.prototype.forEach.call($('queueList').querySelectorAll('li'), function (li) { var q = li.dataset.id === state.sending && li.querySelector('.qs'); if (q) q.innerHTML = '<span class="aispin"></span>' + esc(t); });
   }
   var PIN_FAIL = 'El PIN no es correcto. Abre el gasto, escribe tu PIN y reenvíalo';
   function failPin(it) { // queda como fallido y NO se reintenta solo hasta que la persona lo corrija o lo reenvíe
@@ -1544,7 +1607,7 @@
   $('fileCamera').addEventListener('change', function () { addFiles(this.files); this.value = ''; });
   $('fileGallery').addEventListener('change', function () { addFiles(this.files); this.value = ''; });
   $('expenseForm').addEventListener('submit', submit);
-  $('againBtn').addEventListener('click', resetForAnother);
+  $('againBtn').addEventListener('click', resetForAnother); if ($('fixSendBtn')) $('fixSendBtn').addEventListener('click', fixSend); // puede faltar si el móvil aún tiene la página anterior guardada
   $('queueRetry').addEventListener('click', function () { if (!navigator.onLine) toast('Aún no hay cobertura'); state.offline = false; retryFailed(''); });
   window.addEventListener('online', function () { state.offline = false; flushQueue(); });
   document.addEventListener('visibilitychange', function () { if (!document.hidden) flushQueue(); });
@@ -1556,7 +1619,7 @@
   }
   function swUpdateReady() { // si no hay nada a medias se recarga sola; si hay un envío en curso o un formulario empezado, el aviso se queda hasta que la persona pulse
     if (state.updateShown) return; state.updateShown = true;
-    var idle = !state.uploading && !formDirty() && $('cropView').hidden && $('busy').hidden;
+    var idle = !state.uploading && !state.submitting && !state.sending && !formDirty() && $('cropView').hidden && $('busy').hidden;
     if (idle && !MOCK) { location.reload(); return; }
     $('updateBar').hidden = false;
   }
@@ -1576,9 +1639,11 @@
   if (MOCK) { $('loginError').textContent = 'MODO DEMO: cualquier correo y PIN 123456 (código 111111), o la clave "demo". No se guarda nada real.'; $('loginError').hidden = false; }
   if (ts) {
     state.team = ts; var tcfg = null; try { tcfg = JSON.parse(lsGet('gx.cfg') || 'null'); } catch (e) {}
-    if (!navigator.onLine && tcfg) { startSession('', tcfg, true); toast('Sin cobertura: puedes registrar gastos, se enviarán después.'); }
-    else api({ action: 'teamMe' }).then(function (r) { if (r && r.ok) startTeam(r, !!lsGet('gx.ts')); else if (!(r && r.sessionError)) teamLost(r && r.error); })
-      .catch(function () { if (tcfg) { startSession('', tcfg, true); toast('Sin cobertura: puedes registrar gastos, se enviarán después.'); } });
+    if (tcfg) { // v51: con sesión y listas guardadas se entra al momento; el servidor lo confirma en segundo plano
+      startSession('', tcfg, !navigator.onLine);
+      if (!navigator.onLine) toast('Sin cobertura: puedes registrar gastos, se enviarán después.'); else checkTeam(ts.t);
+    } else { busy(true, 'Entrando…'); api({ action: 'teamMe' }).then(function (r) { busy(false); if (r && r.ok) startTeam(r, !!lsGet('gx.ts')); else if (!(r && r.sessionError)) teamLost(r && r.error); })
+      .catch(function () { busy(false); loginErr('No se pudo conectar. Revisa la cobertura.'); }); }
   } else if (pw) {
     var cfg = null; try { cfg = JSON.parse(lsGet('gx.cfg') || 'null'); } catch (e) {}
     if (!navigator.onLine && cfg) { startSession(pw, cfg, true); toast('Sin cobertura: puedes registrar gastos, se enviarán después.'); }

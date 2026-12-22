@@ -129,24 +129,59 @@
       touch(); renderAll(); paintDataState(); return true;
     });
   }
-  /** Vuelve a pedir el informe (con pantalla bloqueada; para liquidar, corregir, anular…). Siempre con fresh:true para no leer la caché de 45 s tras un cambio. El histórico se descarta: se recarga al entrar en su pestaña. opt = opciones del toast (p. ej. botón Deshacer). */
+  /** Vuelve a pedir el informe CON la pantalla bloqueada. v51: solo donde ver un momento los datos viejos puede llevar a un error de dinero o de impuestos:
+   *  liquidar y deshacer una liquidación, cerrar o reabrir trimestre, pagos de impuestos, saldo de IVA y facturas emitidas. Lo demás usa refreshBg(). */
   function reload(msg, opt) {
-    busy(true, 'Actualizando…'); state.hist = null;
+    busy(true, 'Actualizando…'); state.hist = null; state.rseq = (state.rseq || 0) + 1; /* lo que estuviera en camino en segundo plano ya no se aplica */
     return api({ action: 'adminReport', fresh: true }).then(function (res) { busy(false); if (res && res.ok) { state.rep = res; renderAll(); paintDataState(); if (msg) toast(msg, opt); } else toast(srvErr(res, 'No se pudo actualizar')); });
   }
-  /** Refresco en segundo plano (sin pantalla bloqueada): tras aprobar, incidencia o quitar aprobación. Si llega otro mientras tanto, se repite al acabar. */
-  function refreshBg() {
+  /** Refresco en segundo plano (sin pantalla bloqueada), tras un cambio ya aplicado en local. Si se pide otro mientras tanto, la respuesta en camino se descarta
+   *  (es anterior al último cambio) y se pide de nuevo. o: {full: releer todo de las hojas, msg: aviso al terminar}. */
+  function refreshBg(o) {
     if (!state.key) return;
-    if (state.refreshing) { state.again = true; return; }
+    o = o || {};
+    if (state.refreshing) { var w = state.again || {}; state.again = { full: !!(w.full || o.full), msg: o.msg || w.msg || '' }; return; }
     state.refreshing = true; paintDataState();
-    api({ action: 'adminReport', fresh: true }).then(function (res) {
+    var seq = state.rseq || 0, body = { action: 'adminReport', fresh: true }; if (o.full) body.full = true;
+    var lim = new Promise(function (ok) { setTimeout(function () { ok({ ok: false, error: 'El servidor tarda demasiado en responder' }); }, 60000); }); /* que un refresco colgado no bloquee los siguientes */
+    Promise.race([api(body), lim]).then(function (res) {
       state.refreshing = false;
-      if (!state.key) return;
-      if (res && res.ok) { state.rep = res; if (state.tab !== 'his') state.hist = null; renderSmart(); }
-      else if (res && authErr(res.error)) srvErr(res);
+      if (!state.key) { state.again = null; return; }
+      var next = state.again; state.again = null;
+      if (res && authErr(res.error)) { srvErr(res); return; }
+      if (next) { refreshBg({ full: !!(next.full || o.full), msg: next.msg || o.msg || '' }); return; }
+      if (seq !== (state.rseq || 0)) { paintDataState(); return; } /* una recarga con pantalla bloqueada es más nueva */
+      if (res && res.ok) {
+        state.rep = res; if (state.tab !== 'his') state.hist = null; else if (state.hist) refreshHist();
+        renderSmart(); if (o.msg) toast(o.msg);
+      } else toast(o.msg ? srvErr(res, 'No se pudo actualizar') : 'No se han podido actualizar los datos de la pantalla. Pulsa «Actualizar» en un momento.');
       paintDataState();
-      if (state.again) { state.again = false; refreshBg(); }
     });
+  }
+  /** Histórico a la vista: se vuelve a pedir sin borrar lo que hay en pantalla. */
+  function refreshHist() {
+    api({ action: 'adminHistory' }).then(function (res) { if (res && res.ok && state.key && state.tab === 'his') { state.hist = res; drawHis(); } });
+  }
+  /** Quita un gasto de los datos ya cargados (anulado o corregido) para no esperar al servidor. */
+  function applyVoidLocal(id, why) {
+    var r = state.rep; if (!r) return;
+    r.porRevisar = (r.porRevisar || []).filter(function (x) { return x.id !== id; });
+    r.pending = (r.pending || []).filter(function (p) {
+      var it = p.items.filter(function (i) { return i.id === id; })[0]; if (!it) return true;
+      p.items = p.items.filter(function (i) { return i.id !== id; }); p.count = p.items.length; p.total = r2(p.total - (it.net != null ? Number(it.net) || 0 : Number(it.amount) || 0));
+      return p.items.length > 0;
+    });
+    if (state.hist) state.hist.items.forEach(function (x) { if (x.id === id) { x.status = 'Anulado'; x.voidNote = why || ''; } });
+    delete state.sel[id];
+    if (state.viewer && state.viewer.id === id) closeViewer();
+    renderRev(); if (!state.wide) renderLiq();
+    if (state.tab === 'his' && state.hist) drawHis();
+  }
+  /** Quita del Panel un movimiento del banco recién marcado. */
+  function applyCqLocal(apunte) {
+    var C = state.rep && state.rep.cuadre;
+    ((C && C.items) || []).forEach(function (x) { if (x.k !== 'banco' || !x.list) return; x.list = x.list.filter(function (l) { return Number(l.apunte) !== Number(apunte); }); x.n = x.list.length; if (!x.n) x.st = 'ok'; x.sub = x.n ? x.n + ' por confirmar' : 'todos los movimientos están cruzados'; });
+    renderPan();
   }
   /** ¿Hay un campo de texto con el foco dentro de la pestaña? (entonces no se vuelve a dibujar: se perdería lo escrito). */
   function editingIn(tabId) { var a = document.activeElement, box = $(tabId); return !!(a && box && box.contains(a) && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && ['checkbox', 'radio', 'button', 'file'].indexOf(a.type) < 0))); }
@@ -377,7 +412,7 @@
         var det = (res.items || []).map(function (it) { return '<div class="cql"><div><div>' + esc(it.concept) + '</div><div class="muted small">' + esc(dmy(it.date)) + ' · ' + esc(it.state) + (it.ref ? ' · ' + esc(it.ref) : '') + '</div></div><b>' + fmt(it.amount) + ' €</b></div>'; }).join('');
         state.cqLast = '<b>Extracto cargado:</b> ' + plural(res.added, 'movimiento nuevo', 'movimientos nuevos') + ' hasta el ' + esc(dmy(res.to)) + ' (' + parts.join(', ') + ')' + (res.skipped ? ' · ' + res.skipped + ' ya estaban' : '') + (res.saved ? ' · original guardado en Drive' : '') + '.'
           + '<details class="cqr c-ok" style="margin-top:6px"><summary><span class="cqt"><b>Ver los movimientos añadidos</b></span></summary><div class="cqd">' + det + '</div></details>';
-        reload('Extracto cargado');
+        renderPan(); toast('Extracto cargado'); refreshBg();
       });
     }).catch(function (e) { busy(false); toast('No se pudo leer el archivo: ' + String(e && e.message || e)); });
   }
@@ -386,13 +421,13 @@
     if (st === 'Neutro') {
       if (!window.confirm('¿«' + what + '» no es un gasto ni un cobro del equipo (comisión, devolución del banco…)? Dejará de salir como pendiente.')) return;
       busy(true, 'Guardando…'); touch();
-      api({ action: 'adminExtractoResolve', apunte: apunte, state: 'Neutro', ref: 'Marcado desde el Panel' }).then(function (res) { busy(false); if (!res || !res.ok) { toast(srvErr(res, 'No se pudo guardar')); return; } reload('Movimiento marcado'); });
+      api({ action: 'adminExtractoResolve', apunte: apunte, state: 'Neutro', ref: 'Marcado desde el Panel' }).then(function (res) { busy(false); if (!res || !res.ok) { toast(srvErr(res, 'No se pudo guardar')); return; } applyCqLocal(apunte); toast('Movimiento marcado'); refreshBg(); });
       return;
     }
     openReason({ title: 'Dar por cuadrado', ok: 'Guardar', label: '¿Con qué cuadra? (obligatorio)', ph: 'ej. factura 3/2027 de ISB, liquidación a Luis, cobro de SCOTT',
       intro: '<p class="muted small" style="margin:0 0 8px"><b>' + esc(what) + '</b></p><p class="muted small">Se anota en la hoja de caja como «Cuadrado» con este texto en «Cuadra con».</p>',
       call: function (why) { return { action: 'adminExtractoResolve', apunte: apunte, state: 'Cuadrado', ref: why }; },
-      after: function () { reload('Movimiento cuadrado'); } });
+      after: function () { applyCqLocal(apunte); toast('Movimiento cuadrado'); refreshBg(); } });
   }
   /** Lee el Excel (.xlsx) o CSV del banco en el navegador y devuelve filas {date, concept, amount, balance, apunte}. Sin librerías: el .xlsx es un zip con XML. */
   function parseBankFile(file) {
@@ -1183,7 +1218,8 @@
         if (res && res.duplicate && !force && /^Ya hay un gasto de/.test(String(res.message || ''))) { if (window.confirm(res.message + '\n\n¿Guardarla igualmente?')) guardar(true); return; }
         if (!res || !res.ok) { msg('nfMsg', res && res.duplicate ? res.message : srvErr(res, 'No se pudo guardar'), false); return; }
         nf.id = ''; $('fix').classList.remove('ancho'); closeFix(); state.hist = null; state.bj = null;
-        reload('Factura guardada: gasto ' + res.id + ', ya está en «Revisar».');
+        if (state.tab === 'bj') loadBj(true);
+        toast('Factura guardada: gasto ' + res.id + '. En unos segundos la verás en «Revisar».'); refreshBg();
       });
     }
   }
@@ -1227,7 +1263,7 @@
       api({ action: 'adminCorrect', id: it.id, changes: ch, reason: why }).then(function (res) {
         busy(false);
         if (!res || !res.ok) { msg('fxMsg', srvErr(res, 'No se pudo corregir'), false); return; }
-        closeFix(); state.hist = null; reload('Corregido. El gasto nuevo ha quedado por revisar.');
+        closeFix(); applyVoidLocal(it.id, 'corregido · ' + why); toast('Corregido. El gasto nuevo aparecerá en unos segundos, por revisar.'); refreshBg();
       });
     });
   }
@@ -1253,7 +1289,7 @@
     openReason({ title: 'Anular gasto', ok: 'Sí, anular el gasto', ph: 'ej. duplicado, no es del equipo',
       intro: itemLine(it) + '<p class="muted small">El gasto queda <b>anulado</b>: deja de contar en liquidaciones e impuestos. No se borra; queda anotado con tu motivo en la pestaña «Cambios».</p>',
       call: function (why) { return { action: 'adminVoid', id: it.id, reason: why }; },
-      after: function () { state.hist = null; reload('Gasto anulado.'); } });
+      after: function (res, why) { applyVoidLocal(it.id, why); toast('Gasto anulado.'); refreshBg(); } });
   }
   function unliqDlg(it) {
     openReason({ title: 'Deshacer liquidación', ok: 'Sí, deshacer la liquidación', ph: 'ej. la transferencia no se hizo',
@@ -2270,7 +2306,7 @@
       + v38Html()
       + '<p class="muted small">La clave de esta pantalla se guarda solo en este navegador mientras la sesión está abierta (o en el dispositivo, si marcaste «recordar»). La sesión se cierra tras 20 minutos sin usarla; si marcaste «recordar», la clave se conserva para la próxima vez.</p>'
       + '<button id="refresh" class="btn" type="button">Actualizar datos</button>';
-    $('refresh').addEventListener('click', function () { state.hist = null; reload('Datos actualizados'); });
+    $('refresh').addEventListener('click', function () { refreshBg({ full: true, msg: 'Datos actualizados' }); });
     wireV38();
     $('ctlRun').addEventListener('click', function () {
       busy(true, 'Haciendo la copia y el control…'); touch();
@@ -2278,7 +2314,7 @@
         busy(false);
         if (!res || !res.ok) { msg('ctlMsg', srvErr(res, 'No se pudo ejecutar el control'), false); return; }
         state.ctlMsg = 'Control ejecutado ' + dmy(today()) + ' · ' + controlSummary(res.result || {});
-        reload('Control ejecutado');
+        msg('ctlMsg', state.ctlMsg, true); toast('Control ejecutado'); refreshBg();
       });
     });
     wireAuto(); wireAi();

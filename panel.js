@@ -22,7 +22,7 @@
   document.addEventListener('admin:tab', function () { $('tab-ini').hidden = true; $('menuInicio').classList.remove('activa'); });
   $('menuInicio').addEventListener('click', function (e) { e.preventDefault(); mostrarInicio(); });
   document.querySelector('.logo-lat').addEventListener('click', function (e) { e.preventDefault(); mostrarInicio(); });
-  $('btnRecargar').addEventListener('click', function () { A.reload('Datos actualizados'); });
+  $('btnRecargar').addEventListener('click', function () { A.refreshBg({ full: true, msg: 'Datos actualizados' }); });
   $('btnCampana').addEventListener('click', function () { mostrarInicio(); var l = $('listaPendientes'); if (l) l.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
   if (MOCK) { var el = $('enlaceClasico'); if (el) el.href = 'admin.html?mock=1'; }
 
