@@ -1,7 +1,8 @@
 /* Estilos de la administración (antes dentro de admin.html). Los usan admin.html (clásico) y panel.html. */
 main{max-width:760px}
 .acard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:10px;box-shadow:var(--sombra)}
-.acard .top1{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.acard .top1{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.acard .top1>div:first-child{min-width:0}
+@media (max-width:700px){#tab-imp .acard .top1{flex-wrap:wrap}#tab-imp .acard .top1>.amt{white-space:normal}}
 .acard .ttl{font-weight:700}.acard .amt{font-weight:800;white-space:nowrap}
 .acard .sub2{color:var(--muted);font-size:13px;margin-top:2px}
 .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}

@@ -10,21 +10,29 @@
   var MOCK = /[?&]mock=1/.test(location.search);
 
   /* ---------- menú ---------- */
-  function mostrarInicio() {
-    TABS.forEach(function (t) { var el = $('tab-' + t); if (el) el.hidden = true; });
-    $('tab-ini').hidden = false;
-    Array.prototype.forEach.call(document.querySelectorAll('.lateral .tab'), function (b) { b.classList.remove('active'); });
-    $('menuInicio').classList.add('activa');
-    window.scrollTo(0, 0);
-    dibujarInicio();
+  /* v52: «Hoy» es la única portada: arriba lo que hay que hacer (tab-ini) y debajo el detalle de cuadre y presupuesto (tab-pan, lo dibuja admin.js). */
+  function mostrarInicio() { A.selectTab('pan'); }
+  function irA(t) {
+    var m = /^cq:(.+)$/.exec(t); if (!m) { A.selectTab(t); return; }
+    mostrarInicio();
+    var d = $('tab-pan').querySelector('.cqr[data-k="' + m[1] + '"]') || $('tab-pan').querySelector('.cq'); if (!d) return;
+    if (d.tagName === 'DETAILS' && !d.dataset.empty) d.open = true;
+    d.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
-  function irA(t) { A.selectTab(t); }
-  document.addEventListener('admin:tab', function () { $('tab-ini').hidden = true; $('menuInicio').classList.remove('activa'); });
+  function menuMovil(on) { document.querySelector('.lateral').classList.toggle('abierto', !!on); $('btnMenu').setAttribute('aria-expanded', on ? 'true' : 'false'); }
+  document.addEventListener('admin:tab', function (e) {
+    var hoy = e.detail === 'pan', b = document.querySelector('.lateral .tab[data-tab="' + e.detail + '"]');
+    $('tab-ini').hidden = !hoy; $('menuInicio').classList.toggle('activa', hoy); menuMovil(false);
+    $('btnMenu').classList.toggle('activa', !!(b && b.classList.contains('resto')));
+    if (hoy) dibujarInicio();
+  });
+  $('btnMenu').addEventListener('click', function () { menuMovil(!document.querySelector('.lateral').classList.contains('abierto')); });
+  document.addEventListener('click', function (e) { if (!e.target.closest('.lateral')) menuMovil(false); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') menuMovil(false); });
   $('menuInicio').addEventListener('click', function (e) { e.preventDefault(); mostrarInicio(); });
   document.querySelector('.logo-lat').addEventListener('click', function (e) { e.preventDefault(); mostrarInicio(); });
   $('btnRecargar').addEventListener('click', function () { A.refreshBg({ full: true, msg: 'Datos actualizados' }); });
-  $('btnCampana').addEventListener('click', function () { mostrarInicio(); var l = $('listaPendientes'); if (l) l.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
-  if (MOCK) { var el = $('enlaceClasico'); if (el) el.href = 'admin.html?mock=1'; }
+  $('btnCampana').addEventListener('click', mostrarInicio);
 
   /* Las insignias: admin.js escribe «(4)» en #nRev, #nBj y #nDoc; aquí se copia la cifra a la insignia roja. */
   function insignias() {
@@ -81,60 +89,44 @@
     var q = r.ivaByQuarter || [], gasto = q.reduce(function (a, x) { return a + (Number(x.total) || 0); }, 0), nDocs = q.reduce(function (a, x) { return a + (Number(x.docs) || 0); }, 0);
     var dl = (Array.isArray(r.deadlines) && r.deadlines.length ? r.deadlines : (r.nextDeadline && r.nextDeadline.title ? [r.nextDeadline] : [])).slice().sort(function (a, b) { return (Number(a.days) || 0) - (Number(b.days) || 0); });
 
-    /* cifras */
-    var k = '';
-    k += kpi('rev', String(rev.length), 'Gastos por revisar', rev.length ? fmt(revTot) + ' €' : 'todo revisado', rev.length ? 'aviso' : 'ok', 'check');
-    if (bj != null) k += kpi('bj', String(bj), 'En la bandeja', bj ? 'facturas por registrar' : 'bandeja vacía', bj ? 'aviso' : 'ok', 'bandeja');
-    k += kpi('doc', docPend ? String(docPend.length) : '…', 'Personas con documentos pendientes', docPend ? (docPend.length ? 'falta algo obligatorio' : 'todos al día') : 'cargando…', docPend ? (docPend.length ? 'error' : 'ok') : 'neutro', 'documentos');
-    k += kpi('pan', String(cqMal.length), 'Cosas que no cuadran', cqMal.length ? 'banco, presupuesto o cobros' : 'todo cuadrado', cqMal.length ? (cqMal.some(function (x) { return x.st === 'bad'; }) ? 'error' : 'aviso') : 'ok', 'banco');
-    var fa = r.facturacion; /* v48 */
-    if (fa && A.v48()) k += kpi('fac', String(Number(fa.emitidasSinCobrar) || 0), 'Facturación · sin cobrar', fmt(fa.totalSinCobrar) + ' € pendientes' + (Number(fa.borradores) ? ' · ' + plural(Number(fa.borradores), 'borrador', 'borradores') : '') + (fa.nextNumber ? ' · próxima ' + fa.nextNumber : ''), Number(fa.emitidasSinCobrar) ? 'aviso' : 'ok', 'facturar');
-    if (pc != null) k += kpi('pan', pc + '<small>%</small>', 'Presupuesto consumido', fmt(real) + ' € de ' + fmt(prev) + ' €', pc > 100 ? 'error' : (pc > 85 ? 'aviso' : 'marca'), 'porcentaje', pc);
+    /* cifras: solo las que no son tareas (las tareas van en la lista) */
+    var k = '', fa = r.facturacion, imps = r.impuestos || [], cqT = A.curQuarter(), tr = imps.filter(function (x) { return x.quarter === cqT; })[0];
+    var c = r.control || {}, h = c.health || c, miss = Array.isArray(h.missing) ? h.missing.length : (Number(h.missing) || 0), hayCtl = !!(c.backup || c.at), bien = hayCtl && miss === 0 && /^OK/.test(String(c.backup || ''));
+    if (pc != null) k += kpi('cq:presupuesto', pc + '<small>%</small>', 'Presupuesto consumido', fmt(real) + ' € de ' + fmt(prev) + ' €', pc > 100 ? 'error' : (pc > 85 ? 'aviso' : 'marca'), 'porcentaje', pc);
+    k += kpi('his', fmt(gasto) + '<small>€</small>', 'Gastado con IVA', plural(nDocs, 'gasto registrado', 'gastos registrados'), 'marca', 'tabla');
     k += kpi('liq', fmt(pendTot) + '<small>€</small>', 'Listo para liquidar', listos.length ? plural(listos.length, 'persona', 'personas') + ' · ' + fmt(pend) + ' € pendientes en total' : (pend ? fmt(pend) + ' € pendientes, sin revisar' : 'nada pendiente'), listos.length ? 'ok' : 'neutro', 'euro');
+    if (fa && A.v48()) k += kpi('fac', fmt(fa.totalSinCobrar) + '<small>€</small>', 'Facturado sin cobrar', plural(Number(fa.emitidasSinCobrar) || 0, 'factura', 'facturas') + (fa.nextNumber ? ' · próxima ' + fa.nextNumber : ''), Number(fa.emitidasSinCobrar) ? 'aviso' : 'ok', 'facturar');
+    if (tr) k += kpi('imp', fmt(Number(tr.ivaToPay) > 0 ? tr.ivaToPay : tr.carryOut) + '<small>€</small>', 'IVA ' + cqT + (Number(tr.ivaToPay) > 0 ? ' a ingresar' : ' a compensar'), tr.closed ? 'trimestre cerrado' : 'con lo registrado hasta hoy', Number(tr.ivaToPay) > 0 ? 'aviso' : 'ok', 'factura');
+    k += kpi('mas', hayCtl ? (bien ? 'Correcto' : 'Revisar') : 'Sin datos', 'Copia y control', c.at ? 'último: ' + bonito(c.at) : '', hayCtl ? (bien ? 'ok' : 'error') : 'neutro', 'check');
 
     /* pendientes de atender */
-    var P = [];
-    if (rev.length) P.push({ o: 1, h: fila('aviso', 'check', plural(rev.length, 'gasto espera', 'gastos esperan') + ' revisión', fmt(revTot) + ' € en total.', '', [{ ir: 'rev', texto: 'Revisar', lleno: true }]) });
+    var P = [], avisos = (r.warnings || []).map(function (w) { return typeof w === 'string' ? { t: w, s: '' } : { t: w.title || w.text || '', s: w.title ? (w.text || w.sub || '') : (w.sub || '') }; });
+    var viejos = rev.length ? avisos.filter(function (w) { return /días sin revisar/.test(w.t); }).map(function (w) { return w.t; })[0] || '' : ''; /* va dentro de «esperan revisión», no como otra tarea */
+    if (rev.length) P.push({ o: 1, h: fila('aviso', 'check', plural(rev.length, 'gasto espera', 'gastos esperan') + ' revisión', fmt(revTot) + ' € en total.' + (viejos ? ' ' + viejos : ''), '', [{ ir: 'rev', texto: 'Revisar', lleno: true }]) });
     if (inc) P.push({ o: 0, h: fila('error', 'aviso', plural(inc, 'gasto con incidencia', 'gastos con incidencia'), 'La persona tiene que corregirlos o aportar el justificante.', '', [{ ir: 'rev', texto: 'Ver' }]) });
     if (bj) P.push({ o: 1, h: fila('aviso', 'bandeja', plural(bj, 'documento en la bandeja', 'documentos en la bandeja'), 'Facturas llegadas por correo o subidas que aún no se han registrado.', '', [{ ir: 'bj', texto: 'Registrar', lleno: true }]) });
-    cqMal.forEach(function (x) { P.push({ o: x.st === 'bad' ? 0 : 1, h: fila(x.st === 'bad' ? 'error' : 'aviso', x.k === 'presupuesto' ? 'porcentaje' : (x.k === 'patrocinadores' || x.k === 'emitidas' || x.k === 'atrasados' ? 'factura' : 'banco'), x.title, bonito(x.sub || ''), '', [{ ir: 'pan', texto: 'Ver detalle' }]) }); });
+    cqMal.forEach(function (x) { P.push({ o: x.st === 'bad' ? 0 : 1, h: fila(x.st === 'bad' ? 'error' : 'aviso', x.k === 'presupuesto' ? 'porcentaje' : (x.k === 'patrocinadores' || x.k === 'emitidas' || x.k === 'atrasados' ? 'factura' : 'banco'), x.title, bonito(x.sub || ''), '', [{ ir: 'cq:' + x.k, texto: 'Ver' }]) }); });
     if (club.length) P.push({ o: 1, h: fila('aviso', 'firmar', plural(club.length, 'documento espera', 'documentos esperan') + ' la firma del club', club.slice(0, 3).map(function (c) { return c.person + ' · ' + c.title; }).join(' · '), '', [{ ir: 'doc', texto: 'Firmar', icono: 'firmar', lleno: true }]) });
-    if (docPend) docPend.slice(0, 6).forEach(function (p) { var n = A.docPending(p); P.push({ o: 2, h: fila('error', 'documentos', p.name, 'Le ' + (n === 1 ? 'falta 1 documento obligatorio' : 'faltan ' + n + ' documentos obligatorios') + (p.role === 'corredor' ? ' (corredor).' : ' (staff).'), '', [{ ir: 'doc', texto: 'Ver' }]) }); });
-    if (docPend && docPend.length > 6) P.push({ o: 2, h: fila('neutro', 'documentos', '… y ' + (docPend.length - 6) + ' personas más con documentos pendientes', '', '', [{ ir: 'doc', texto: 'Documentación' }]) });
+    if (docPend && docPend.length) P.push({ o: 2, h: fila('aviso', 'documentos', plural(docPend.length, 'persona con documentos pendientes', 'personas con documentos pendientes'), docPend.slice().sort(function (x, y) { return A.docPending(y) - A.docPending(x); }).map(function (p) { return p.name.split(' ').slice(0, 2).join(' ') + ' (' + A.docPending(p) + ')'; }).join(', '), '', [{ ir: 'doc', texto: 'Ver' }]) });
     if (fa && A.v48() && Number(fa.borradores)) P.push({ o: 3, h: fila('neutro', 'facturar', plural(Number(fa.borradores), 'borrador de factura sin emitir', 'borradores de factura sin emitir'), 'No tienen número ni cuentan para el IVA hasta que se emiten.', '', [{ ir: 'fac', texto: 'Facturar' }]) });
     listos.forEach(function (l) { P.push({ o: 3, h: fila('ok', 'euro', l.n + ': ' + fmt(l.v) + ' € listos para liquidar', 'Gastos ya revisados. Liquidar solo anota el pago; el dinero se mueve desde el banco.', '', [{ ir: 'liq', texto: 'Liquidar' }]) }); });
     dl.forEach(function (d) { var n = Number(d.days); if (isNaN(n) || n > 20) return; P.push({ o: n < 0 ? 0 : (n <= 7 ? 1 : 3), h: fila(n < 0 ? 'error' : (n <= 7 ? 'aviso' : 'azul'), 'calendario', d.title, d.note || '', bonito(d.date) + ' · ' + A.daysText(n), [{ ir: 'imp', texto: 'Impuestos' }]) }); });
-    (r.warnings || []).slice(0, 5).forEach(function (w) { P.push({ o: 1, h: fila('aviso', 'aviso', typeof w === 'string' ? w : (w.title || w.text || ''), typeof w === 'string' ? '' : (w.text || w.sub || ''), '', [{ ir: 'mas', texto: 'Más' }]) }); });
+    avisos.filter(function (w) { return w.t && w.t !== viejos; }).slice(0, 5).forEach(function (w) { var ir = /sin revisar/i.test(w.t) ? 'rev' : (/\bIVA\b|IRPF|trimestre|modelo \d/i.test(w.t) ? 'imp' : 'mas'); P.push({ o: 1, h: fila('aviso', 'aviso', w.t, w.s, '', [{ ir: ir, texto: 'Ver' }]) }); });
+    if (hayCtl && !bien) P.push({ o: 0, h: fila('error', 'aviso', 'La copia o el control de anoche no han salido bien', String(c.detail || c.backup || ''), '', [{ ir: 'mas', texto: 'Ver' }]) });
     P.sort(function (a, b) { return a.o - b.o; });
     $('insTotal').textContent = P.length ? String(P.length) : ''; $('insCampana').textContent = P.length ? String(P.length) : '';
-    var lista = P.length ? '<ul class="pendientes">' + P.map(function (x) { return x.h; }).join('') + '</ul>' : '<div class="vacio"><span class="icono-circulo ok">' + ico('check') + '</span>No hay nada pendiente de atender. Todo al día.</div>';
-
-    /* presupuesto por partida (las más consumidas) */
-    var partidas = '';
-    if (pr.ok && Array.isArray(pr.items) && pr.items.length) {
-      var realK = {}; (r.byEvent || []).forEach(function (e) { var kk = A.normKey(e.partida); realK[kk] = A.r2((realK[kk] || 0) + (Number(e.total) || 0)); });
-      var its = pr.items.map(function (it) { var pv = Number(it.previsto) || 0, kk = A.normKey(it.partida), rv = realK[kk] != null ? realK[kk] : (Number(it.real) || 0); return { p: it.partida, pv: pv, rv: rv, pc: pv > 0 ? Math.round(rv / pv * 100) : null }; })
-        .filter(function (x) { return x.pv > 0 || x.rv > 0; }).sort(function (a, b) { return (b.pc == null ? -1 : b.pc) - (a.pc == null ? -1 : a.pc); }).slice(0, 6);
-      partidas = '<div class="mes-rejilla"><div class="mes-dato"><div class="v">' + fmt(real) + ' €</div><div class="l">Gastado (sin IVA)</div></div><div class="mes-dato"><div class="v">' + fmt(prev) + ' €</div><div class="l">Previsto</div></div><div class="mes-dato"><div class="v' + (prev - real < 0 ? ' error' : '') + '">' + fmt(prev - real) + ' €</div><div class="l">Margen</div></div></div>'
-        + '<div class="barra-h' + (pc > 100 ? ' error' : (pc > 85 ? ' aviso' : '')) + '"><span style="width:' + Math.min(100, pc || 0) + '%"></span></div>'
-        + '<ul class="lista-simple">' + its.map(function (x) { var cl = x.pc == null ? '' : (x.pc > 100 ? 'error' : (x.pc >= 80 ? 'aviso' : '')); return '<li><span class="izq">' + esc(x.p) + '<small>' + fmt(x.rv) + ' € de ' + fmt(x.pv) + ' €</small></span><b class="' + cl + '">' + (x.pc == null ? '—' : x.pc + ' %') + '</b></li>'; }).join('') + '</ul>';
-    } else partidas = '<p class="muted small" style="margin:0">Sin hoja de presupuesto.</p>';
+    function grupo(t, l) { return l.length ? '<h3 class="grupo-pend">' + t + ' <span>' + l.length + '</span></h3><ul class="pendientes">' + l.map(function (x) { return x.h; }).join('') + '</ul>' : ''; }
+    var lista = P.length ? grupo('Primero', P.filter(function (x) { return x.o <= 1; })) + grupo('Cuando puedas', P.filter(function (x) { return x.o > 1; })) : '<div class="vacio"><span class="icono-circulo ok">' + ico('check') + '</span>No hay nada pendiente de atender. Todo al día.</div>';
 
     /* plazos */
     var plazos = dl.length ? '<ul class="lista-simple">' + dl.slice(0, 6).map(function (d) { var n = Number(d.days), cl = n < 0 ? 'error' : (n <= 7 ? 'aviso' : ''); return '<li><span class="izq"><span class="punto ' + (n < 0 ? 'error' : (n <= 7 ? 'aviso' : 'ok')) + '"></span>' + esc(d.title) + '<small>' + esc(bonito(d.date)) + (d.note ? ' · ' + esc(d.note) : '') + '</small></span><b class="' + cl + '">' + esc(A.daysText(n)) + '</b></li>'; }).join('') + '</ul>' : '<p class="muted small" style="margin:0">Sin plazos próximos.</p>';
 
-    /* temporada */
-    var imps = r.impuestos || [], emN = imps.reduce(function (a, x) { return a + (Number(x.facturasEmitidas) || 0); }, 0);
-    var cqT = A.curQuarter(), t = imps.filter(function (x) { return x.quarter === cqT; })[0], iva = t ? (Number(t.ivaToPay) > 0 ? fmt(t.ivaToPay) + ' € a ingresar' : fmt(t.carryOut) + ' € a compensar') : '—';
-    var temporada = '<div class="mes-rejilla"><div class="mes-dato"><div class="v">' + fmt(gasto) + ' €</div><div class="l">Gastado con IVA</div><div class="s">' + plural(nDocs, 'gasto registrado', 'gastos registrados') + '</div></div><div class="mes-dato"><div class="v">' + emN + '</div><div class="l">Facturas emitidas</div></div><div class="mes-dato"><div class="v" style="font-size:1rem">' + iva + '</div><div class="l">IVA ' + esc(cqT) + '</div></div></div>';
-
-    box.innerHTML = '<div class="cab-vista"><div><h1>' + saludo() + '</h1><span class="sub">' + fechaLarga() + (r.generated ? ' · datos de las ' + esc(String(r.generated).slice(11, 16)) + (r.cached ? ' (caché)' : '') : '') + '</span></div>'
-      + '<div class="acciones"><button type="button" class="btn medio blanco" data-ir="pan">' + ico('subir') + 'Subir extracto del banco</button><button type="button" class="btn medio blanco" id="btnNuevaFactura">' + ico('factura') + 'Nueva factura recibida</button>' + (A.v48() ? '<button type="button" class="btn medio blanco" id="btnFacturaPat">' + ico('facturar') + 'Nueva factura a patrocinador</button>' : '') + '<button type="button" class="btn medio primary" data-ir="rev">' + ico('check') + 'Revisar gastos</button></div></div>'
-      + '<div class="kpis-inicio">' + k + '</div>'
-      + '<div class="inicio-rejilla"><div class="columna"><div class="tarjeta" id="listaPendientes"><div class="cab-tarjeta"><h2>Pendientes de atender' + (P.length ? ' <span class="insignia">' + P.length + '</span>' : '') + '</h2><button type="button" class="enlace-ver" data-ir="pan">Ver el panel completo</button></div><div class="lista-scroll">' + lista + '</div></div>'
-      + '<div class="tarjeta"><div class="cab-tarjeta"><h2>Temporada 2027</h2><button type="button" class="enlace-ver" data-ir="his">Histórico</button></div>' + temporada + '</div></div>'
-      + '<div class="columna"><div class="tarjeta"><div class="cab-tarjeta"><h2>Presupuesto</h2><button type="button" class="enlace-ver" data-ir="pan">Por partidas</button></div>' + partidas + '</div>'
+    box.innerHTML = '<div class="cab-vista"><div><h1>' + saludo() + '</h1><span class="sub">' + fechaLarga() + '</span></div>'
+      + '<div class="acciones"><button type="button" class="btn medio blanco" id="btnExtracto">' + ico('subir') + 'Subir extracto</button><button type="button" class="btn medio blanco" id="btnNuevaFactura">' + ico('factura') + 'Factura recibida</button>' + (A.v48() ? '<button type="button" class="btn medio blanco" id="btnFacturaPat">' + ico('facturar') + 'Factura a patrocinador</button>' : '') + '</div></div>'
+      + '<div class="inicio-rejilla"><div class="tarjeta" id="listaPendientes"><div class="cab-tarjeta"><h2>Qué hay que hacer' + (P.length ? ' <span class="insignia">' + P.length + '</span>' : '') + '</h2></div>' + lista + '</div>'
+      + '<div class="columna"><div class="kpis-inicio">' + k + '</div>'
       + '<div class="tarjeta"><div class="cab-tarjeta"><h2>Próximos plazos</h2><button type="button" class="enlace-ver" data-ir="imp">Impuestos</button></div>' + plazos + '</div></div></div>';
+    var ext = $('btnExtracto'); ext.addEventListener('click', function () { var u = $('cqUp'); if (u) u.click(); });
     Array.prototype.forEach.call(box.querySelectorAll('[data-ir]'), function (b) { b.addEventListener('click', function () { irA(b.dataset.ir); }); });
     var nfb = $('btnNuevaFactura'); if (nfb) nfb.addEventListener('click', function () { A.nuevaFactura(); });
     var nfp = $('btnFacturaPat'); if (nfp) nfp.addEventListener('click', function () { A.nuevaFacturaEmitida(); });
@@ -144,11 +136,11 @@
   function alLlegarDatos() {
     cabecera(); insignias();
     /* v48: #facturar en la dirección abre directamente ese apartado (enlace directo y pruebas) */
-    if (!inicioMostrado) { inicioMostrado = true; if (/^#facturar$/.test(location.hash) && A.v48()) irA('fac'); else mostrarInicio(); } else if (!$('tab-ini').hidden) dibujarInicio();
+    if (!inicioMostrado) { inicioMostrado = true; if (/^#facturar$/.test(location.hash) && A.v48()) irA('fac'); else if (A.state.tab === 'pan') mostrarInicio(); } else if (!$('tab-ini').hidden) dibujarInicio();
   }
   document.addEventListener('admin:data', alLlegarDatos);
   /* si los datos llegaron antes de cargar este archivo (sesión recordada o demo), se dibuja ya */
   if (A.state.rep) alLlegarDatos();
   /* al salir, la próxima entrada vuelve a empezar por el Inicio */
-  $('logout').addEventListener('click', function () { inicioMostrado = false; docPedido = false; });
+  document.addEventListener('admin:salida', function () { inicioMostrado = false; docPedido = false; $('tab-ini').innerHTML = ''; $('tab-pan').innerHTML = ''; }); // también al cerrarse sola por inactividad o caducidad
 })();

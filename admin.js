@@ -42,9 +42,11 @@
     return m[3] + '/' + m[2] + '/' + m[1] + (withTime && m[4] ? ' ' + m[4] : '');
   }
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
-  function fmt(n) { return Number(n || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  /** 5043.26 -> «5.043,26». A mano: toLocaleString('es-ES') no pone el punto de los miles en las cifras de cuatro dígitos. */
+  function miles(t) { return String(t).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  function fmt(n) { var p = Number(n || 0).toFixed(2).split('.'); return miles(p[0]) + (p.length > 1 ? ',' + p[1] : ''); }
   /** Etiquetas de los gráficos: sin decimales por encima de 1000 €. */
-  function fmtK(n) { n = Number(n) || 0; return Math.abs(n) > 1000 ? Math.round(n).toLocaleString('es-ES') : fmt(n); }
+  function fmtK(n) { n = Number(n) || 0; return Math.abs(n) > 1000 ? miles(Math.round(n)) : fmt(n); }
   function r2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
   function trunc(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
   /** Clave de comparación de partidas: mayúsculas, sin acentos ni espacios dobles. */
@@ -101,12 +103,41 @@
     clearTimeout(state.idle); clearTimeout(state.idleWarn);
     if (state.key && !keepRemembered && !MOCK) api({ action: 'adminLogout', adminSession: state.key }); /* el servidor borra la sesión */
     state.sinfo = null; try { sessionStorage.removeItem('ga.si'); if (!keepRemembered) localStorage.removeItem('ga.si'); } catch (e) {}
-    state.key = ''; state.rep = null; state.hist = null; state.bj = null; state.fac = null; state.facLoading = null; state.rf = newF(); state.hf = newF(); state.sel = {}; state.frow = ''; state.defer = {}; closeFix(); closeViewer();
+    clearTimeout(state.preT); dropRep(); state.doc = null; state.acc = null;
+    state.key = ''; state.rep = null; state.hist = null; state.histOld = null; state.bj = null; state.fac = null; state.facLoading = null; state.rf = newF(); state.hf = newF(); state.sel = {}; state.frow = ''; state.defer = {}; closeFix(); closeViewer();
     try { sessionStorage.removeItem('ga.s'); if (!keepRemembered) localStorage.removeItem('ga.s'); } catch (e) {}
     var aik = $('aiKey'); if (aik) aik.value = '';
-    $('appView').hidden = true; $('tabs').hidden = true; $('logout').hidden = true; $('loginView').hidden = false; $('key').value = ''; $('lgCode').value = ''; lgStep(false); paintDataState();
+    $('appView').hidden = true; $('tabs').hidden = true; $('logout').hidden = true; $('loginView').hidden = false; document.dispatchEvent(new CustomEvent('admin:salida')); $('key').value = ''; $('lgCode').value = ''; lgStep(false); paintDataState();
     if (msg) { $('loginError').textContent = msg; $('loginError').hidden = false; }
   }
+  /* v52: el último informe se guarda en el dispositivo, en el mismo sitio que la sesión (solo dura la pestaña, o los 7 días si se eligió «Recordar»), para dibujar el panel al instante. «Salir» y la sesión caducada lo borran. */
+  var REPK = 'ga.rep' + (CFG.env ? '.' + CFG.env : ''); // la web de pruebas comparte dirección con la real: cada una guarda lo suyo
+  function saveRep() {
+    if (MOCK || !state.key || !state.rep) return;
+    try { var st = sessionStorage.getItem('ga.s') === state.key ? sessionStorage : (localStorage.getItem('ga.s') === state.key ? localStorage : null); if (st) st.setItem(REPK, JSON.stringify({ at: Date.now(), rep: state.rep })); } catch (e) {}
+  }
+  function savedRep(local) {
+    try { var o = JSON.parse((local ? localStorage : sessionStorage).getItem(REPK) || 'null'); if (o && o.rep && o.rep.ok && Date.now() - o.at < 7 * 86400000) return o.rep; } catch (e) {}
+    dropRep(); return null;
+  }
+  function dropRep() { try { sessionStorage.removeItem(REPK); localStorage.removeItem(REPK); } catch (e) {} }
+  function showApp() { $('loginView').hidden = true; $('appView').hidden = false; $('tabs').hidden = false; $('logout').hidden = false; $('loginError').hidden = true; }
+  /** Entrada con sesión y datos guardados: se ve todo al momento y el servidor lo confirma por detrás (si la sesión ya no vale, vuelve al acceso). */
+  function openSaved(k, rep) {
+    state.key = k; rep.cached = true; state.rep = rep; showApp(); touch(); renderAll(); refreshBg({ soft: true }); precargar();
+  }
+  /** Bandeja, histórico y facturas se piden por detrás, de una en una, para que sus pestañas se abran sin esperar. */
+  function precargar() {
+    clearTimeout(state.preT);
+    state.preT = setTimeout(function () {
+      var k = state.key, vale = function () { return state.key && state.key === k && !document.hidden; };
+      Promise.resolve().then(function () { if (vale() && v40() && !state.bj && !state.bjLoading) return loadBj(true); })
+        .then(function () { var n = state.hseq || 0; if (vale() && !state.hist) return api({ action: 'adminHistory' }).then(function (r) { if (r && r.ok && vale() && !state.hist && n === (state.hseq || 0)) { state.hist = r; if (state.tab === 'his') renderHis(); } }); })
+        .then(function () { if (vale() && v48() && !state.fac) return loadFac(true); }).catch(function () {});
+    }, 1200);
+  }
+  /** El histórico ya visto se conserva como «anterior»: al volver a la pestaña se enseña al momento mientras llega el nuevo. */
+  function staleHist() { if (state.hist) state.histOld = state.hist; state.hist = null; }
   /** El servidor dice «Clave incorrecta» con una clave que antes valía: se olvida y se vuelve al acceso con el motivo. */
   function keyGone() {
     if (!state.key) return;
@@ -120,29 +151,29 @@
         state.key = '';
         var err = (res && res.error) || 'Sesión caducada', m;
         if (res && res.offline) m = 'Sin conexión: la sesión se mantiene. Inténtalo de nuevo.';
-        else if (authErr(err)) { try { sessionStorage.removeItem('ga.s'); localStorage.removeItem('ga.s'); sessionStorage.removeItem('ga.si'); localStorage.removeItem('ga.si'); } catch (e) {} m = silent ? 'La sesión ha caducado: vuelve a entrar.' : KEY_GONE; }
+        else if (authErr(err)) { dropRep(); try { sessionStorage.removeItem('ga.s'); localStorage.removeItem('ga.s'); sessionStorage.removeItem('ga.si'); localStorage.removeItem('ga.si'); } catch (e) {} m = silent ? 'La sesión ha caducado: vuelve a entrar.' : KEY_GONE; }
         else m = 'No se pudo entrar: ' + err;
         $('loginError').textContent = m; $('loginError').hidden = false; return false;
       }
       try { (remember ? localStorage : sessionStorage).setItem('ga.s', k); } catch (e) {}
-      state.rep = res; $('loginView').hidden = true; $('appView').hidden = false; $('tabs').hidden = false; $('logout').hidden = false; $('loginError').hidden = true;
-      touch(); renderAll(); paintDataState(); return true;
+      state.rep = res; showApp(); saveRep();
+      touch(); renderAll(); paintDataState(); precargar(); return true;
     });
   }
   /** Vuelve a pedir el informe CON la pantalla bloqueada. v51: solo donde ver un momento los datos viejos puede llevar a un error de dinero o de impuestos:
    *  liquidar y deshacer una liquidación, cerrar o reabrir trimestre, pagos de impuestos, saldo de IVA y facturas emitidas. Lo demás usa refreshBg(). */
   function reload(msg, opt) {
-    busy(true, 'Actualizando…'); state.hist = null; state.rseq = (state.rseq || 0) + 1; /* lo que estuviera en camino en segundo plano ya no se aplica */
-    return api({ action: 'adminReport', fresh: true }).then(function (res) { busy(false); if (res && res.ok) { state.rep = res; renderAll(); paintDataState(); if (msg) toast(msg, opt); } else toast(srvErr(res, 'No se pudo actualizar')); });
+    busy(true, 'Actualizando…'); state.hist = null; state.histOld = null; state.hseq = (state.hseq || 0) + 1; /* cambio de dinero: el histórico anterior no se enseña */ state.rseq = (state.rseq || 0) + 1; /* lo que estuviera en camino en segundo plano ya no se aplica */
+    return api({ action: 'adminReport', fresh: true }).then(function (res) { busy(false); if (res && res.ok) { state.rep = res; saveRep(); renderAll(); paintDataState(); precargar(); if (msg) toast(msg, opt); } else toast(srvErr(res, 'No se pudo actualizar')); });
   }
   /** Refresco en segundo plano (sin pantalla bloqueada), tras un cambio ya aplicado en local. Si se pide otro mientras tanto, la respuesta en camino se descarta
-   *  (es anterior al último cambio) y se pide de nuevo. o: {full: releer todo de las hojas, msg: aviso al terminar}. */
+   *  (es anterior al último cambio) y se pide de nuevo. o: {full: releer todo de las hojas, soft: vale el informe ya preparado por el servidor, msg: aviso al terminar}. */
   function refreshBg(o) {
     if (!state.key) return;
     o = o || {};
     if (state.refreshing) { var w = state.again || {}; state.again = { full: !!(w.full || o.full), msg: o.msg || w.msg || '' }; return; }
     state.refreshing = true; paintDataState();
-    var seq = state.rseq || 0, body = { action: 'adminReport', fresh: true }; if (o.full) body.full = true;
+    var seq = state.rseq || 0, body = o.soft ? { action: 'adminReport' } : { action: 'adminReport', fresh: true }; if (o.full) body.full = true;
     var lim = new Promise(function (ok) { setTimeout(function () { ok({ ok: false, error: 'El servidor tarda demasiado en responder' }); }, 60000); }); /* que un refresco colgado no bloquee los siguientes */
     Promise.race([api(body), lim]).then(function (res) {
       state.refreshing = false;
@@ -152,15 +183,21 @@
       if (next) { refreshBg({ full: !!(next.full || o.full), msg: next.msg || o.msg || '' }); return; }
       if (seq !== (state.rseq || 0)) { paintDataState(); return; } /* una recarga con pantalla bloqueada es más nueva */
       if (res && res.ok) {
-        state.rep = res; if (state.tab !== 'his') state.hist = null; else if (state.hist) refreshHist();
+        state.rep = res; saveRep(); if (state.tab !== 'his') staleHist(); else if (state.hist) refreshHist();
         renderSmart(); if (o.msg) toast(o.msg);
+        if (state.bj && res.inbox && typeof res.inbox.pending === 'number' && res.inbox.pending !== state.bj.pending.length) loadBj(true); /* ha llegado (o se ha resuelto) algo en la bandeja */
       } else toast(o.msg ? srvErr(res, 'No se pudo actualizar') : 'No se han podido actualizar los datos de la pantalla. Pulsa «Actualizar» en un momento.');
       paintDataState();
     });
   }
   /** Histórico a la vista: se vuelve a pedir sin borrar lo que hay en pantalla. */
   function refreshHist() {
-    api({ action: 'adminHistory' }).then(function (res) { if (res && res.ok && state.key && state.tab === 'his') { state.hist = res; drawHis(); } });
+    var n = state.hseq = (state.hseq || 0) + 1;
+    api({ action: 'adminHistory' }).then(function (res) {
+      if (n !== state.hseq || !state.key) return; /* hay una petición más nueva */
+      if (!res || !res.ok) { state.histStale = true; if (state.tab === 'his') toast('El histórico puede no estar al día: no se ha podido actualizar.'); return; }
+      state.hist = res; state.histStale = false; if (state.tab === 'his') drawHis();
+    });
   }
   /** Quita un gasto de los datos ya cargados (anulado o corregido) para no esperar al servidor. */
   function applyVoidLocal(id, why) {
@@ -195,7 +232,7 @@
   /** force = al cambiar de pestaña: se dibuja lo pospuesto aunque el campo aún tenga el foco (la pestaña deja de verse). */
   function flushDeferred(force) { if (!state.rep) return; Object.keys(state.defer).forEach(function (t) { if (state.defer[t] && (force || !editingIn('tab-' + t))) { state.defer[t] = false; RENDER[t](); } }); }
   document.addEventListener('focusout', function () { if (state.rep) setTimeout(flushDeferred, 0); });
-  /** Indicador de la cabecera: «Datos de hh:mm» (solo la hora si son de hoy), «(caché)» y el punto de «Actualizando…». */
+  /** Indicador de la cabecera: «Datos de hh:mm» (solo la hora si son de hoy) y el punto de «Actualizando…». */
   function paintDataState() {
     var el = $('dataState'); if (!el) return;
     if (!state.key || !state.rep) { el.hidden = true; return; }
@@ -203,7 +240,7 @@
     /* En móvil (< 600 px) el texto se oculta por CSS y queda solo el punto mientras se actualiza. */
     if (state.refreshing) { el.innerHTML = '<span class="pdot" aria-hidden="true"></span><span class="dtxt">Actualizando…</span>'; return; }
     var g = String(state.rep.generated || ''), m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/.exec(g), txt = m ? (m[1] === today() ? m[2] : dmy(g, true)) : dmy(g);
-    el.innerHTML = '<span class="dtxt">' + esc((txt ? 'Datos de ' + txt : 'Datos cargados') + (state.rep.cached ? ' (caché)' : '')) + '</span>';
+    el.innerHTML = '<span class="dtxt">' + esc((txt ? 'Datos de ' + txt : 'Datos cargados')) + '</span>';
   }
   function selectTab(t) {
     /* En pantalla ancha la liquidación vive en la columna derecha de Revisar. */
@@ -236,7 +273,7 @@
   function filtMatch(f, x) {
     var mn = fnum(f.min), mx = fnum(f.max), a = Number(x.amount) || 0, q = String(f.q || '').toLowerCase().trim();
     /* La búsqueda mira proveedor, concepto, nº de documento, persona, notas (del gasto, de la revisión y de la anulación) y el importe (escrito como «12,50» o como «12.5»). */
-    var hay = q ? [x.supplier, x.concept, x.docNumber, x.person, x.notes, x.reviewNote, x.voidNote, fmt(a), String(x.amount == null ? '' : x.amount)].map(function (s) { return String(s || ''); }).join(' ').toLowerCase() : '';
+    var hay = q ? [x.supplier, x.concept, x.docNumber, x.person, x.notes, x.reviewNote, x.voidNote, fmt(a), a.toFixed(2).replace('.', ','), String(x.amount == null ? '' : x.amount)].map(function (s) { return String(s || ''); }).join(' ').toLowerCase() : '';
     return (!f.person || x.person === f.person) && (!f.event || x.event === f.event) && (!f.from || String(x.date) >= f.from) && (!f.to || String(x.date) <= f.to)
       && (mn === null || a >= mn) && (mx === null || a <= mx)
       && (!q || hay.indexOf(q) >= 0);
@@ -342,6 +379,11 @@
   }
   function renderPan() {
     var r = state.rep; if (!r) return;
+    if (document.body.classList.contains('panel')) { /* v52: en panel.html las cifras, los pendientes y los plazos están en «Hoy» (panel.js); aquí solo va el detalle */
+      $('tab-pan').innerHTML = '<div class="pan pan-hoy">' + panCuadre() + panBudget() + '</div>';
+      var pz0 = $('tab-pan').querySelector('.pbzero'); if (pz0) pz0.addEventListener('toggle', function () { state.pbZeroOpen = pz0.open; });
+      cqBind(); return;
+    }
     var q = r.ivaByQuarter || [], gasto = q.reduce(function (a, x) { return a + (Number(x.total) || 0); }, 0), docs = q.reduce(function (a, x) { return a + (Number(x.docs) || 0); }, 0);
     var pr = r.presupuesto || {}, prev = Number(pr.totalPrevisto) || 0, real = (pr.items || []).reduce(function (a, x) { return a + (Number(x.real) || 0); }, 0);
     var pend = 0, ready = 0, people = 0, inc = 0;
@@ -527,7 +569,7 @@
         var acts = x.k === 'banco' && l.apunte ? '<div class="cqres"><button class="abtn link xs" type="button" data-cqres="' + l.apunte + '" data-st="Cuadrado">Cuadra con…</button><button class="abtn link xs" type="button" data-cqres="' + l.apunte + '" data-st="Neutro">No es del equipo</button></div>' : '';
         return '<div class="cql"><div><div>' + esc(pretty(l.t)) + '</div><div class="muted small">' + esc(pretty(l.s || '')) + '</div>' + acts + '</div>' + (l.amount != null ? '<b>' + fmt(l.amount) + ' €</b>' : '') + '</div>'; }).join('');
       var more = (x.list || []).length > 30 ? '<p class="muted small">… y ' + ((x.list || []).length - 30) + ' más</p>' : '';
-      return '<details class="cqr c-' + x.st + '"' + (x.list && x.list.length ? '' : ' data-empty="1"') + '><summary><span class="cqi">' + ICON[x.st] + '</span><span class="cqt"><b>' + esc(x.title) + '</b><span class="muted small">' + esc(pretty(x.sub || '')) + '</span></span>'
+      return '<details class="cqr c-' + x.st + '" data-k="' + esc(x.k || '') + '"' + (x.list && x.list.length ? '' : ' data-empty="1"') + '><summary><span class="cqi">' + ICON[x.st] + '</span><span class="cqt"><b>' + esc(x.title) + '</b><span class="muted small">' + esc(pretty(x.sub || '')) + '</span></span>'
         + (x.n ? '<span class="cqn">' + x.n + '</span>' : '') + '</summary>' + (list ? '<div class="cqd">' + list + more + '</div>' : '') + '</details>';
     }).join('');
     var up = state.cqLast ? '<div class="cqup">' + state.cqLast + '</div>' : '';
@@ -669,16 +711,15 @@
     if (nd && nd.title && !list.some(function (d) { return d && d.date === nd.date && d.title === nd.title; })) list.push(nd);
     list = list.filter(function (d) { return d && d.title && d.days != null && !isNaN(Number(d.days)); }).sort(function (a, b) { return Number(a.days) - Number(b.days); });
     if (!list.length) return '';
-    var w = 300, x0 = 14, x1 = w - 14, ly = 22, n = list.length, h = ly + 18 + n * 26, out = '';
+    var w = 300, x0 = 14, x1 = w - 14, ly = 22, n = list.length, h = ly + 16 + n * 34, out = '';
     function xOf(d) { return Math.round((x0 + Math.max(0, Math.min(90, Number(d))) / 90 * (x1 - x0)) * 10) / 10; }
     out += '<line x1="' + x0 + '" y1="' + ly + '" x2="' + x1 + '" y2="' + ly + '" stroke="var(--line)" stroke-width="2"/>';
     [30, 60, 90].forEach(function (t) { var x = xOf(t); out += '<line x1="' + x + '" y1="' + (ly - 4) + '" x2="' + x + '" y2="' + (ly + 4) + '" stroke="var(--muted)" stroke-width="1"/><text x="' + x + '" y="' + (ly - 8) + '" text-anchor="middle" font-size="9" fill="var(--muted)">' + t + ' d</text>'; });
     out += '<circle cx="' + x0 + '" cy="' + ly + '" r="4" fill="var(--text)"/><text x="' + x0 + '" y="' + (ly - 8) + '" text-anchor="start" font-size="9" fill="var(--muted)">hoy</text>';
     list.forEach(function (d, i) {
-      var days = Number(d.days), x = xOf(days), col = days <= 7 ? 'var(--danger)' : (days <= 20 ? 'var(--warn)' : 'var(--ok)'), yt = ly + 18 + i * 26, t = d.title + (d.date ? ' · ' + dmy(d.date) : '') + ' · ' + daysText(days);
-      out += '<line x1="' + x + '" y1="' + ly + '" x2="' + x + '" y2="' + (yt - 2) + '" stroke="' + col + '" stroke-width="1" stroke-dasharray="2 2"/>'
-        + '<circle cx="' + x + '" cy="' + ly + '" r="5" fill="' + col + '"><title>' + esc(t) + '</title></circle>'
-        + '<text x="' + x0 + '" y="' + (yt + 8) + '" font-size="11" fill="var(--text)"><title>' + esc(t) + '</title><tspan fill="' + col + '" font-weight="700">' + esc(dmy(d.date) + (days > 90 ? ' (' + daysText(days) + ')' : ' · ' + daysText(days))) + '</tspan> ' + esc(trunc(d.title, 30)) + '</text>';
+      var days = Number(d.days), x = xOf(days), col = days <= 7 ? 'var(--danger)' : (days <= 20 ? 'var(--warn)' : 'var(--ok)'), yt = ly + 18 + i * 34, t = d.title + (d.date ? ' · ' + dmy(d.date) : '') + ' · ' + daysText(days);
+      out += '<circle cx="' + x + '" cy="' + ly + '" r="5" fill="' + col + '"><title>' + esc(t) + '</title></circle>'
+        + '<text x="' + x0 + '" y="' + (yt + 8) + '" font-size="11" fill="var(--text)"><title>' + esc(t) + '</title><tspan fill="' + col + '" font-weight="700">' + esc(dmy(d.date) + (days > 90 ? ' (' + daysText(days) + ')' : ' · ' + daysText(days))) + '</tspan><tspan x="' + x0 + '" dy="14">' + esc(trunc(d.title, 48)) + '</tspan></text>';
     });
     return '<div class="chh">Plazos fiscales (90 días)</div><svg class="chart" viewBox="0 0 ' + w + ' ' + h + '" width="100%" role="img" aria-label="' + esc('Plazos fiscales de los próximos 90 días: ' + list.map(function (d) { return d.title + ' el ' + dmy(d.date) + ' (' + daysText(Number(d.days)) + ')'; }).join('; ')) + '" xmlns="http://www.w3.org/2000/svg">' + out + '</svg>';
   }
@@ -1092,7 +1133,7 @@
       busy(false);
       if (res && res.duplicate && !force && /^Ya hay un gasto de/.test(String(res.message || ''))) { if (window.confirm(res.message + '\n\n¿Registrarlo igualmente?')) bjSave(it, m, multi, ivas, true); return; }
       if (!res || !res.ok) { msg('bjFMsg', res && res.duplicate ? res.message : srvErr(res, 'No se pudo registrar'), false); return; }
-      closeFix(); state.hist = null; bjAfter('Gasto ' + res.id + ' registrado: ya está en «Revisar».');
+      closeFix(); staleHist(); bjAfter('Gasto ' + res.id + ' registrado: ya está en «Revisar».');
     });
   }
 
@@ -1217,7 +1258,7 @@
         busy(false);
         if (res && res.duplicate && !force && /^Ya hay un gasto de/.test(String(res.message || ''))) { if (window.confirm(res.message + '\n\n¿Guardarla igualmente?')) guardar(true); return; }
         if (!res || !res.ok) { msg('nfMsg', res && res.duplicate ? res.message : srvErr(res, 'No se pudo guardar'), false); return; }
-        nf.id = ''; $('fix').classList.remove('ancho'); closeFix(); state.hist = null; state.bj = null;
+        nf.id = ''; $('fix').classList.remove('ancho'); closeFix(); staleHist(); state.bj = null;
         if (state.tab === 'bj') loadBj(true);
         toast('Factura guardada: gasto ' + res.id + '. En unos segundos la verás en «Revisar».'); refreshBg();
       });
@@ -1295,7 +1336,7 @@
     openReason({ title: 'Deshacer liquidación', ok: 'Sí, deshacer la liquidación', ph: 'ej. la transferencia no se hizo',
       intro: itemLine(it) + '<p class="muted small">El gasto vuelve a quedar <b>«Pendiente»</b> (por liquidar) y la reversión se anota en la pestaña «Cambios». Esto <b>no devuelve dinero</b>: solo corrige el registro. Hazlo solo si el pago no se hizo o estaba mal.</p>',
       call: function (why) { return { action: 'unliquidate', person: it.person, ids: [it.id], reason: why }; },
-      after: function () { state.hist = null; reload('Liquidación deshecha: el gasto vuelve a estar pendiente.'); } });
+      after: function () { reload('Liquidación deshecha: el gasto vuelve a estar pendiente.'); } });
   }
   /** Abre el cuadro (#fix) con lo que ya haya en #fixBody: recuerda quién tenía el foco y lo lleva al primer campo (o al primer botón). */
   function openModal() {
@@ -1329,11 +1370,14 @@
 
   /* ---------- pestaña Histórico ---------- */
   function loadHist(force) {
-    if (state.hist && !force) { renderHis(); return; }
+    if (state.hist && !force) { renderHis(); if (state.histStale) refreshHist(); return; }
+    if (state.histOld && !force) { state.hist = state.histOld; renderHis(); refreshHist(); return; }
     $('tab-his').innerHTML = '<p class="empty">Cargando el histórico…</p>';
+    var n = state.hseq = (state.hseq || 0) + 1;
     api({ action: 'adminHistory' }).then(function (res) {
+      if (n !== state.hseq || !state.key) return;
       if (!res || !res.ok) { $('tab-his').innerHTML = '<p class="empty">' + esc(srvErr(res, 'No se pudo cargar el histórico')) + '</p><button id="hisRetry" class="btn" type="button">Reintentar</button>'; $('hisRetry').addEventListener('click', function () { loadHist(true); }); return; }
-      state.hist = res; renderHis();
+      state.hist = res; state.histStale = false; renderHis();
     });
   }
   function renderHis() {
@@ -2335,10 +2379,9 @@
 
   /* ---------- v46: pestaña Documentación (expediente de cada persona, firma del club, paquetes, corredores) ---------- */
   var DST = { ok: ['ok', 'Al día'], pronto: ['soon', 'Caduca pronto'], caducado: ['bad', 'Caducado'], falta: ['bad', 'Falta'], antigua: ['bad', 'Versión antigua'], club: ['soon', 'Falta firma del club'], borrador: ['off', 'Sin publicar'] };
-  function dmy(iso) { return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : ''; }
   function loadDoc() {
     var box = $('tab-doc'); if (!state.doc) box.innerHTML = '<p class="empty">Cargando la documentación…</p>';
-    api({ action: 'adminDocs' }).then(function (r) { if (!r || !r.ok) { box.innerHTML = '<p class="empty">' + esc(srvErr(r, 'No se pudo cargar')) + '</p>'; return; } state.doc = r; renderDoc(); try { document.dispatchEvent(new CustomEvent('admin:data')); } catch (e) {} })
+    api({ action: 'adminDocs' }).then(function (r) { if (!r || !r.ok) { box.innerHTML = '<p class="empty">' + esc(srvErr(r, 'No se pudo cargar')) + '</p>'; return; } state.doc = r; if (!editingIn('tab-doc')) renderDoc(); try { document.dispatchEvent(new CustomEvent('admin:data')); } catch (e) {} })
       .catch(function () { if (!state.doc) box.innerHTML = '<p class="empty">No se pudo conectar.</p>'; });
   }
   function docPending(p) { return p.items.filter(function (i) { return i.required && /falta|antigua|caducado/.test(i.state); }).length; }
@@ -3042,7 +3085,7 @@
   /* Las claves que guardaban las versiones anteriores se borran: ahora solo se guarda un testigo de sesión que caduca. */
   try { sessionStorage.removeItem('ga.k'); localStorage.removeItem('ga.k'); } catch (e) {}
   var saved = '', savedLocal = false; try { saved = sessionStorage.getItem('ga.s') || ''; if (!saved) { saved = localStorage.getItem('ga.s') || ''; savedLocal = !!saved; } state.sinfo = JSON.parse(sessionStorage.getItem('ga.si') || localStorage.getItem('ga.si') || 'null'); } catch (e) {}
-  if (MOCK) { state.sinfo = { email: 'demo@ejemplo.es', via: 'codigo', expires: '' }; login('demo', false, true); } else if (saved) login(saved, savedLocal, true);
+  if (MOCK) { state.sinfo = { email: 'demo@ejemplo.es', via: 'codigo', expires: '' }; login('demo', false, true); } else if (saved) { var rep0 = savedRep(savedLocal); if (rep0) openSaved(saved, rep0); else login(saved, savedLocal, true); } else dropRep();
   /* v47: el panel nuevo (panel.html) reutiliza este archivo y necesita leer el estado y algunas funciones. */
   window.ADMIN = { nuevaFactura: nuevaFactura, nuevaFacturaEmitida: nuevaFacturaEmitida, v48: v48, state: state, selectTab: selectTab, reload: reload, refreshBg: refreshBg, budgetDev: budgetDev, readyOf: readyOf, docPending: docPending, loadDoc: loadDoc, curQuarter: curQuarter, fmt: fmt, esc: esc, plural: plural, daysText: daysText, normKey: normKey, r2: r2, logout: logout };
 })();

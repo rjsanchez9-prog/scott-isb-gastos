@@ -24,7 +24,7 @@
   }
   function show(view) {
     ['loginView', 'formView', 'doneView', 'mineView', 'docsView'].forEach(function (v) { $(v).hidden = v !== view; });
-    $('logout').hidden = view === 'loginView'; $('tabs').hidden = view === 'loginView';
+    $('logout').hidden = view === 'loginView'; $('tabs').hidden = view === 'loginView'; $('guideLink').hidden = view !== 'loginView' && view !== 'docsView' && view !== 'mineView';
     if (view === 'loginView') { $('queueChip').hidden = true; $('queueBanner').hidden = true; state.qOpen = false; }
     $('tabUpload').classList.toggle('active', view !== 'mineView' && view !== 'docsView'); $('tabMine').classList.toggle('active', view === 'mineView'); $('tabDocs').classList.toggle('active', view === 'docsView');
     var rider = !!(state.team && state.team.role === 'corredor'); $('tabDocs').hidden = !state.team; $('tabUpload').hidden = rider; $('tabMine').hidden = rider;
@@ -66,8 +66,12 @@
   }
   function clearSession() { // borra credenciales y preferencias de la persona; la cola de gastos pendientes se conserva
     state.mpin = ''; state.pins = {}; state.team = null;
-    try { ['gx.pw', 'gx.ts', 'gx.payer', 'gx.cfg', 'gx.pins', 'gx.mpin', 'gx.person', 'gx.events'].forEach(function (k) { localStorage.removeItem(k); sessionStorage.removeItem(k); }); } catch (e) {}
+    try { ['gx.pw', 'gx.ts', 'gx.payer', 'gx.cfg', 'gx.pins', 'gx.mpin', 'gx.person', 'gx.events', cacheKey('gx.docs'), cacheKey('gx.mine')].forEach(function (k) { localStorage.removeItem(k); sessionStorage.removeItem(k); }); } catch (e) {}
   }
+  // v52: última respuesta de «Documentos» y «Mis gastos» de la persona que ha entrado; se enseña al momento y el servidor la renueva por detrás. Se borra al salir.
+  function cacheKey(k) { return k + (MOCK ? '.demo' : CFG.env ? '.' + CFG.env : ''); }
+  function cacheGet(k) { try { var o = JSON.parse(lsGet(cacheKey(k)) || 'null'); return o && state.team && o.by === state.team.name && o.r && o.r.ok ? o.r : null; } catch (e) { return null; } }
+  function cacheSet(k, r) { if (state.team && r && r.ok && lsGet('gx.ts')) lsSet(cacheKey(k), JSON.stringify({ by: state.team.name, r: r })); } // solo con «mantener la sesión en este móvil»
   function loadPins() { state.mpin = ssGet('gx.mpin') || ''; try { state.pins = JSON.parse(ssGet('gx.pins') || '{}') || {}; } catch (e) { state.pins = {}; } }
   function savePins() { ssSet('gx.pins', JSON.stringify(state.pins)); }
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); } // también comillas: sirve para texto y para atributos
@@ -168,7 +172,8 @@
     if (state.team && !/^team(Login|CodeRequest|SetPin|Logout)$/.test(body.action)) { // v45: con sesión personal no viajan ni la clave del equipo ni el PIN
       body = Object.assign({}, body, { teamSession: state.team.t }); delete body.password; delete body.pin; delete body.person;
       if (body.action === 'submit' && body.data) body.data = Object.assign({}, body.data, { payer: payerOf(body.data.person) });
-      return apiRaw(body, onProgress).then(function (r) { if (r && r.sessionError) teamLost(r.error); return r; });
+      var tk = state.team.t;
+      return apiRaw(body, onProgress).then(function (r) { if (r && r.sessionError && state.team && state.team.t === tk) teamLost(r.error); return r; }); // una respuesta tardía de otra sesión no echa a quien está dentro
     }
     return apiRaw(body, onProgress);
   }
@@ -221,13 +226,13 @@
     state.password = pw; state.config = cfg; state.offline = !!offline; state.pinWarned = false; state.pwWarned = false; loadPins();
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {} // evita que el móvil borre la cola de pendientes
     if (state.team && state.team.role === 'corredor') { show('docsView'); openDocs(); return; } // los corredores solo tienen «Mis documentos»
-    initForm(); show('formView'); renderQueue(); flushQueue(); if (state.team) docsBadge();
+    initForm(); show('formView'); draftRestore(); renderQueue(); flushQueue(); if (state.team) docsBadge();
   }
   function doLogin(pw, remember, silent) {
     busy(true, 'Comprobando…');
     return api({ action: 'login', password: pw }).then(function (res) {
       busy(false);
-      if (!res || !res.ok) { if (!silent) { $('loginError').textContent = (res && res.error) || 'Clave incorrecta'; $('loginError').hidden = false; } else clearSession(); return false; }
+      if (!res || !res.ok) { if (!silent) { $('loginError').textContent = (res && res.error) || 'Clave incorrecta'; $('loginError').hidden = false; } else { if (/Clave incorrecta/.test((res && res.error) || '')) draftClear(true); clearSession(); } /* la clave cambió: el borrador no pasa a quien entre con la nueva */ return false; }
       savePassword(pw, remember);
       lsSet('gx.cfg', JSON.stringify(res.config));
       startSession(pw, res.config, false); return true;
@@ -239,8 +244,15 @@
       return false;
     });
   }
+  /** Cierra la sesión en este móvil. Primero las credenciales y lo guardado; la limpieza de pantalla va después y nunca puede impedirlo. keep: el gasto a medias se queda en el borrador (sesión caducada). */
+  function leave(keep) {
+    try { if (keep) draftSave(); else draftClear(true); } catch (e) {}
+    draft.on = false; clearSession(); state.password = ''; state.docs = null; mine.res = null; $('queueBanner').hidden = true;
+    try { formWipe(); } catch (e) {}
+    show('loginView');
+  }
   function sessionLost(msg) { // la clave del equipo ha cambiado: fuera de la sesión y motivo en la pantalla de acceso (la cola de pendientes se conserva)
-    clearSession(); state.password = ''; $('password').value = ''; $('queueBanner').hidden = true; show('loginView');
+    leave(false); $('password').value = ''; // con la clave compartida no se sabe quién entrará después: el borrador no se guarda
     $('loginError').textContent = msg; $('loginError').hidden = false;
   }
 
@@ -267,7 +279,7 @@
   }
   function teamLost(msg) {
     var em = $('teamEmail').value || lsGet('gx.email') || '';
-    clearSession(); state.password = ''; $('queueBanner').hidden = true; show('loginView'); $('teamEmail').value = em;
+    leave(true); $('teamEmail').value = em; // lo que estuviera a medias queda en el borrador y vuelve al entrar de nuevo
     $('loginError').textContent = msg || 'Tu sesión ha caducado. Vuelve a entrar con tu correo y tu PIN.'; $('loginError').hidden = false;
   }
   function loginErr(m) { $('loginError').textContent = m; $('loginError').hidden = !m; }
@@ -797,7 +809,7 @@
       li.appendChild(vis); li.appendChild(meta); li.appendChild(rm); ul.appendChild(li);
     });
     var w = $('fileWarn'); if (blurry) { w.textContent = 'Alguna foto parece borrosa. Repítela con buena luz y el papel plano: la factura debe leerse bien.'; w.hidden = false; } else w.hidden = true;
-    updateSteps();
+    updateSteps(); draftSoon();
   }
   function releaseFile(f) { if (f && f.preview) { try { URL.revokeObjectURL(f.preview); } catch (e) {} f.preview = ''; } } // la miniatura ya no se ve: se libera el blob
 
@@ -914,7 +926,7 @@
       if (!res || !res.ok || !res.data) { ai.view = 'down'; aiRenderCard(); return; }
       ai.data = res.data; ai.read = true;
       if (res.data.legible === false) { ai.view = 'illegible'; aiRenderCard(); return; }
-      aiApply(res.data); ai.view = 'summary'; aiRenderCard(); enterReview();
+      aiApply(res.data); ai.view = 'summary'; aiRenderCard(); enterReview(); draftSoon();
     }).catch(function (e) { if (window.console && !(e && e.network)) console.error('[lectura]', e); if (my === ai.seq) { ai.view = 'down'; aiRenderCard(); } });
   }
   function aiMoney(n) { return (Math.round(n * 100) / 100).toFixed(2).replace('.', ','); }
@@ -1055,6 +1067,7 @@
     box.hidden = true;
     var a = parseAmount($('amount').value);
     if (!state.clientId) state.clientId = uuid(); // se mantiene si hay que reintentar → el servidor no duplica
+    draftSave(); // el borrador lleva ya el identificador: si la app se cierra ahora, no se podrá enviar dos veces
     var payload = {
       action: 'submit', clientId: state.clientId,
       data: { person: $('person').value, eventId: $('event').value, date: $('date').value, amount: Math.round(a * 100) / 100, concept: $('concept').value,
@@ -1101,14 +1114,15 @@
   }
   /** Resultado de un envío en segundo plano: actualiza la pantalla de confirmación si sigue abierta en ese gasto; si no, avisa. kind: ok | wait | err. Devuelve true si se ha visto en la pantalla. */
   function sendResult(it, kind, res) {
-    var here = state.doneId === it.clientId && !$('doneView').hidden;
-    if (kind === 'ok') { mine.res = null; if (!$('mineView').hidden && mine.person) loadMine(); }
-    if (!here) { if (kind === 'err') toast('Un gasto no se ha podido enviar: míralo en «en cola», arriba.'); return false; }
-    if (kind === 'ok') { done(it.info, res.reimbursable !== false, false, !!res.auto); return true; }
-    if (kind === 'wait') { if (it.srvFail) $('doneNote').textContent = 'El servidor no ha respondido bien. El gasto está guardado en el móvil y se volverá a intentar solo.'; else done(it.info, it.info.reimb, true); state.doneId = it.clientId; return true; }
+    var same = state.doneId === it.clientId, here = same && !$('doneView').hidden; // same: la pantalla de confirmación es la de este gasto, aunque ahora se esté mirando otra pestaña
+    if (kind === 'ok') { if (!$('mineView').hidden && mine.person) loadMine(!!(state.team && mine.res)); else mine.res = null; }
+    if (!here && kind === 'err') toast('Un gasto no se ha podido enviar: míralo en «en cola», arriba' + (same ? ', o en «Subir gasto»' : '') + '.');
+    if (!same) return false;
+    if (kind === 'ok') { done(it.info, res.reimbursable !== false, false, !!res.auto, !here); return here; }
+    if (kind === 'wait') { if (it.srvFail) $('doneNote').textContent = 'El servidor no ha respondido bien. El gasto está guardado en el móvil y se volverá a intentar solo.'; else done(it.info, it.info.reimb, true, false, !here); state.doneId = it.clientId; return here; }
     $('doneIcon').innerHTML = icon('warn', 38); $('doneTitle').textContent = 'No se ha podido enviar';
     $('doneNote').textContent = it.failedMsg + '. Sigue guardado en el móvil: puedes corregirlo ahora o verlo en «en cola», arriba.'; $('doneNote').hidden = false; $('doneAuto').hidden = true; fixBtn(state.files.length > 0 && !(it.tries >= MAX_TRIES)); // tras varios cortes de red el servidor podría tenerlo ya: corregirlo aquí no lo cambiaría
-    return true;
+    return here;
   }
   function fixBtn(on) { var b = $('fixSendBtn'); if (b) b.hidden = !on; }
   /** «Volver y corregirlo»: el gasto sale de la cola y el formulario sigue como estaba, con el mismo identificador. */
@@ -1116,13 +1130,13 @@
     var id = state.doneId; if (!id || state.sending === id) return;
     qAll().then(function (items) {
       var it = items.filter(function (i) { return i.clientId === id; })[0]; if (!it) return;
-      return qDel(id).then(function () { state.doneId = ''; state.clientId = id; $('formError').textContent = it.failedMsg || ''; $('formError').hidden = !it.failedMsg; if (it.pinFail) setCollapsed(2, false); show('formView'); renderQueue(); });
+      return qDel(id).then(function () { state.doneId = ''; state.clientId = id; $('formError').textContent = it.failedMsg || ''; $('formError').hidden = !it.failedMsg; if (it.pinFail) setCollapsed(2, false); show('formView'); state.sent = false; draft.on = true; draftSave(); renderQueue(); });
     });
   }
-  function done(info, reimb, local, auto) {
+  function done(info, reimb, local, auto, quiet) { // quiet: solo actualiza el texto, sin cambiar de pestaña
     clearTimeout(ai.timer); ai.seq++; // ya no hace falta ninguna lectura pendiente
     rememberEvent(info.who, info.eventId);
-    var sending = local === 'sending'; state.doneId = ''; fixBtn(false);
+    var sending = local === 'sending'; state.doneId = ''; fixBtn(false); draftClear(); draft.on = false; state.sent = true; // ya está en la cola o en el servidor
     $('doneIcon').innerHTML = icon(sending ? 'check' : (local ? 'clock' : 'check'), 38);
     $('doneTitle').textContent = sending ? 'Guardado: se está enviando' : (local ? 'Guardado en el móvil' : 'Gasto enviado');
     $('doneSummary').textContent = info.who + ' · ' + info.label + ' · ' + info.amount + ' €';
@@ -1130,15 +1144,84 @@
     var ios = /iPhone|iPad|iPod/.test(navigator.userAgent) && !(window.navigator.standalone);
     n.textContent = sending ? 'Ya puedes seguir: la foto se sube sola en segundo plano. Si cierras la app antes de que termine, se enviará al volver a abrirla.' : local ? 'No hay cobertura: se enviará automáticamente en cuanto la recuperes (mantén la app instalada o abierta una vez con señal).' + (ios ? ' En iPhone, añade esta web a la pantalla de inicio (Compartir → Añadir a pantalla de inicio): si no, el móvil puede borrar los pendientes pasados unos días.' : '')
       : (info.sup ? 'Factura de proveedor registrada: queda pendiente de pago por el club.' : (reimb ? 'Queda pendiente de liquidar a ' + info.who + '.' : 'Gasto de tarjeta del club: registrado para el IVA, sin liquidación.'));
-    n.hidden = false; $('doneAuto').hidden = !(auto && !local); show('doneView');
+    n.hidden = false; $('doneAuto').hidden = !(auto && !local); if (!quiet) show('doneView');
   }
-  function resetForAnother() {
+  function resetForAnother() { draftClear(); formWipe(); show('formView'); draft.on = true; }
+  function formWipe() { // deja el formulario en blanco (sin tocar el borrador guardado)
+    state.sent = false; state.doneId = ''; if (!$('conceptMoreBtn')) return; // los corredores no tienen formulario
     state.files.forEach(releaseFile); state.files = []; state.clientId = ''; state.force = false; state.ivaAuto = false; state.clubAuto = false; state.clubPrev = ''; state.eventManual = false; state.supAuto = false; renderThumbs(); aiReset();
     $('ivaSuggest').hidden = true; $('conceptSuggest').hidden = true; $('conceptSuggest').textContent = '';
     ['amount', 'supplier', 'docNumber', 'notes'].forEach(function (i) { $(i).value = ''; });
     ['docType', 'ivaRate', 'inClub', 'forWhom', 'irpfRate', 'irpfOther', 'mb21', 'mb10', 'mb4', 'mb0', 'mc21', 'mc10', 'mc4'].forEach(function (i) { $(i).value = ''; if ($(i).dataset) delete $(i).dataset.manual; });
     $('ivaMulti').hidden = true;
-    $('nif').value = ''; $('concept').value = ''; syncConceptTiles(); $('date').value = ''; updateDoc(); $('ivaCalc').hidden = true; $('irpfBox').hidden = true; $('irpfWarn').hidden = true; $('forWhomBox').hidden = true; $('formError').hidden = true; $('more').open = false; applyEvent(); leaveReview(); updateSteps(); show('formView');
+    $('nif').value = ''; $('concept').value = ''; syncConceptTiles(); $('date').value = ''; updateDoc(); $('ivaCalc').hidden = true; $('irpfBox').hidden = true; $('irpfWarn').hidden = true; $('forWhomBox').hidden = true; $('formError').hidden = true; $('more').open = false; applyEvent(); leaveReview(); updateSteps();
+  }
+
+  /* ---------- v52: borrador del gasto ---------- */
+  // Lo escrito se guarda en el móvil mientras se rellena: los campos en localStorage y las fotos aparte (IndexedDB). Al enviar, «Empezar de cero» o «Salir» se borra. Solo se recupera para la misma persona y durante 14 días.
+  var DRAFT_IDS = ['person', 'event', 'date', 'amount', 'concept', 'forWhom', 'docType', 'ivaRate', 'mb21', 'mb10', 'mb4', 'mb0', 'mc21', 'mc10', 'mc4', 'inClub', 'irpfRate', 'irpfOther', 'supplier', 'docNumber', 'nif', 'notes'], DRAFT_DAYS = 14;
+  var draft = { timer: null, on: false, files: '', own: false, chain: Promise.resolve() }; // own: el borrador guardado es de esta pestaña
+  function draftOwner() { return state.team ? state.team.name : 'clave'; }
+  function draftDb(mode, fn) {
+    return new Promise(function (res, rej) {
+      if (!window.indexedDB) return rej(new Error('sin IndexedDB'));
+      var r = indexedDB.open('gx-draft', 1); r.onupgradeneeded = function () { r.result.createObjectStore('f'); }; r.onerror = function () { rej(r.error); }; r.onblocked = function () { rej(new Error('ocupada')); };
+      r.onsuccess = function () { var db = r.result, tx = db.transaction('f', mode), q = fn(tx.objectStore('f')); tx.oncomplete = function () { db.close(); res(q && q.result); }; tx.onerror = tx.onabort = function () { db.close(); rej(tx.error); }; };
+    });
+  }
+  function draftFilesKey() { return state.files.map(aiFileKey).join('#'); }
+  /** Borradores de más de 14 días o ilegibles: fuera al abrir la app, aunque nadie entre. */
+  function draftPurge() {
+    var t = lsGet(cacheKey('gx.draft')), d = null; try { d = JSON.parse(t); } catch (e) {}
+    if (!d || !d.v || !(Date.now() - d.at < DRAFT_DAYS * 86400000)) draftClear(true);
+  }
+  function draftSave() {
+    clearTimeout(draft.timer);
+    if (!draft.on || !(state.team || state.password)) return;
+    if (!lsGet('gx.ts') && !lsGet('gx.pw')) return; // sin «mantener la sesión en este móvil» no se deja nada guardado
+    if (!formDirty()) { draftClear(); return; }
+    draft.own = true;
+    var v = {}, man = {}; DRAFT_IDS.forEach(function (i) { v[i] = $(i).value; if ($(i).dataset.manual) man[i] = $(i).dataset.manual; });
+    var key = draftFilesKey();
+    lsSet(cacheKey('gx.draft'), JSON.stringify({ at: Date.now(), by: draftOwner(), v: v, man: man, id: state.clientId, touched: ai.touched, tag: ai.tag, doubt: ai.doubt, read: ai.read, review: state.review, evMan: state.eventManual, n: state.files.length, key: key }));
+    if (key === draft.files) return; draft.files = key;
+    var rec = { key: key, files: state.files.map(function (f) { var o = Object.assign({}, f); delete o.preview; delete o.aiB64; return o; }) };
+    draft.chain = draft.chain.then(function () { return draftDb('readwrite', function (st) { return rec.files.length ? st.put(rec, cacheKey('files')) : st.delete(cacheKey('files')); }); }).catch(function () { draft.files = ''; });
+  }
+  function draftSoon() { if (!draft.on) return; clearTimeout(draft.timer); draft.timer = setTimeout(draftSave, 500); }
+  function draftClear(force) { // sin force solo borra el que ha guardado o recuperado esta pestaña (puede haber otra abierta con su propio gasto)
+    clearTimeout(draft.timer); draft.files = ''; $('draftBar').hidden = true;
+    if (!force && !draft.own) return; draft.own = false;
+    try { localStorage.removeItem(cacheKey('gx.draft')); } catch (e) {}
+    draft.chain = draft.chain.then(function () { return draftDb('readwrite', function (st) { return st.delete(cacheKey('files')); }); }).catch(function () {});
+  }
+  function b64Blob(b64, mime) { var bin = atob(b64), a = new Uint8Array(bin.length); for (var k = 0; k < bin.length; k++) a[k] = bin.charCodeAt(k); return new Blob([a], { type: mime }); }
+  /** Al entrar: si había un gasto a medias de esta persona, el formulario vuelve a quedar como estaba. */
+  function draftRestore() {
+    draft.on = false; $('draftBar').hidden = true;
+    var d = null; try { d = JSON.parse(lsGet(cacheKey('gx.draft')) || 'null'); } catch (e) {}
+    if (!d || !d.v || formDirty()) { draft.on = true; return; }
+    if (d.by !== draftOwner() || Date.now() - d.at > DRAFT_DAYS * 86400000) { draftClear(true); draft.on = true; return; } // de otra persona o antiguo: no se enseña
+    var who = draftOwner(), get = d.n ? draft.chain.then(function () { return draftDb('readonly', function (st) { return st.get(cacheKey('files')); }); }).catch(function () { return null; }) : Promise.resolve(null);
+    Promise.all([get, d.id ? qAll() : []]).then(function (rs) {
+      if (!(state.team || state.password) || draftOwner() !== who || formDirty() || state.submitting) return;
+      if (d.id && rs[1].some(function (i) { return i.clientId === d.id; })) { draftClear(true); return; } // ese gasto ya está en la cola de envío
+      var rec = rs[0], fs = rec && rec.key === d.key ? rec.files : [];
+      ai.filling = true;
+      try {
+        DRAFT_IDS.forEach(function (i) { var el = $(i); if (!d.v[i] || el.value === d.v[i]) return; el.value = d.v[i]; if (el.value === d.v[i]) el.dispatchEvent(new Event('change', { bubbles: true })); });
+        DRAFT_IDS.forEach(function (i) { if (d.v[i] != null && $(i).value !== d.v[i]) $(i).value = d.v[i]; if (d.man && d.man[i]) $(i).dataset.manual = d.man[i]; });
+      } finally { ai.filling = false; }
+      state.eventManual = !!d.evMan; state.clientId = d.id || ''; ai.touched = d.touched || {};
+      state.files = fs.map(function (f) { if (f.kind === 'img') f.preview = URL.createObjectURL(b64Blob(f.base64, f.mime)); return f; });
+      draft.files = draftFilesKey(); draft.own = true;
+      syncConceptTiles(); syncIvaChips(); updateDoc(); updateNif(); if ($('ivaRate').value === 'multi') updateMulti(); updateIva(); updateEventHint();
+      if (state.files.length && d.read) { ai.firstKey = aiFileKey(state.files[0]); ai.read = true; ai.tag = d.tag || {}; ai.doubt = d.doubt || {}; aiRenderMarks(); }
+      renderThumbs(); if (state.files.length && !d.read) aiFilesChanged();
+      if (d.review && state.files.length) enterReview(); else updateSteps();
+      if (!lsGet('gx.ts') && !lsGet('gx.pw')) draftClear(true); // sin «mantener la sesión»: recuperado una vez y fuera del móvil
+      $('draftBar').hidden = false; if (d.n && !fs.length) toast('La foto no se ha podido recuperar: vuelve a hacerla.');
+    }).catch(function () {}).then(function () { if ((state.team || state.password) && draftOwner() === who) draft.on = true; });
   }
 
   /* ---------- envío de la cola ---------- */
@@ -1255,22 +1338,25 @@
   }
   function openMine() {
     show('mineView');
-    if (state.team) { if (mine.res && mine.person === state.team.name) renderMine(); else loadMine(); return; }
+    if (state.team) { if (!mine.res) { var c0 = cacheGet('gx.mine'); if (c0) { mine.person = state.team.name; mine.res = c0; mine.local = []; } } if (mine.res && mine.person === state.team.name) renderMine(); else mine.res = null; loadMine(!!mine.res); return; }
     if (!$('minePerson').value && $('person').value) { $('minePerson').value = $('person').value; onMinePersonChange(); }
     else if (mineNeedsPin() && !$('minePin').value && $('person').value === $('minePerson').value && $('pin').value.trim()) $('minePin').value = $('pin').value.trim();
     if (mine.res && mine.person === $('minePerson').value) { renderMine(); return; }
     if ($('minePerson').value && (!mineNeedsPin() || $('minePin').value.trim())) loadMine();
     else $('mineBody').innerHTML = '<p class="empty">Elige tu nombre' + (mineNeedsPin() || !$('minePerson').value ? ', escribe tu PIN' : '') + ' y pulsa «Ver mis gastos».</p>';
   }
-  function loadMine() {
-    var person = state.team ? state.team.name : $('minePerson').value, pin = (!state.team && mineNeedsPin()) ? $('minePin').value.trim() : '', body = $('mineBody');
-    if (state.team) { body.innerHTML = '<p class="empty">Cargando…</p>'; }
+  function loadMine(quiet) { // quiet: ya hay datos en pantalla y se renuevan por detrás
+    var seq = mine.seq = (mine.seq || 0) + 1, person = state.team ? state.team.name : $('minePerson').value, pin = (!state.team && mineNeedsPin()) ? $('minePin').value.trim() : '', body = $('mineBody');
+    if (state.team) { if (!quiet) body.innerHTML = '<p class="empty">Cargando…</p>'; }
     else {
     if (!person) { body.innerHTML = '<p class="empty">Elige tu nombre para ver tus gastos.</p>'; return; }
     if (mineNeedsPin() && !pin) { body.innerHTML = '<p class="empty">Escribe tu PIN personal para ver tus gastos.</p>'; $('minePin').focus(); return; }
     body.innerHTML = '<p class="empty">Cargando…</p>';
     }
     Promise.all([api({ action: 'mine', password: state.password, person: person, pin: pin }).catch(function (e) { return { ok: false, error: e.message, network: !!(e && e.network) }; }), qAll()]).then(function (r) {
+      if (seq !== mine.seq || (state.team ? state.team.name !== person : $('loginView').hidden === false)) return; // ha llegado tarde: hay otra petición o ha cambiado la persona
+      if (quiet && !r[0].ok) { mine.local = r[1].filter(function (i) { return i.data.person === person; }); renderMine(); if (r[0].network) body.insertAdjacentHTML('afterbegin', '<p class="stale">Sin conexión: ves lo último que se cargó.</p>'); return; }
+      if (state.team) cacheSet('gx.mine', r[0]);
       if (mine.person !== person) { mine.status = ''; mine.event = ''; }
       mine.person = person; mine.res = r[0]; mine.local = r[1].filter(function (i) { return i.data.person === person; });
       renderMine();
@@ -1319,16 +1405,26 @@
 
   /* ---------- v46: MIS DOCUMENTOS (subir documentación y firmar documentos del club) ---------- */
   var DOC_ST = { ok: ['ok', 'Al día'], pronto: ['soon', 'Caduca pronto'], caducado: ['bad', 'Caducado'], falta: ['bad', 'Pendiente'], antigua: ['bad', 'Hay versión nueva'], club: ['soon', 'Falta la firma del club'], borrador: ['off', 'Aún no disponible'] };
-  function dmy(iso) { return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : ''; }
   function docsBadge(st) {
     var put = function (r) { var n = r && r.ok ? r.total - r.done : 0; $('docsBadge').textContent = n; $('docsBadge').hidden = !n; };
     if (st) return put(st);
-    api({ action: 'docsMine' }).then(put).catch(function () {});
+    var old = cacheGet('gx.docs'), tk = state.team && state.team.t; if (old) put(old);
+    api({ action: 'docsMine' }).then(function (r) { if (!state.team || state.team.t !== tk) return; put(r); if (r && r.ok && $('docsView').hidden) setDocs(r); }).catch(function () {});
   }
+  function setDocs(r) { state.docs = r; state.docsBy = state.team ? state.team.name : ''; cacheSet('gx.docs', r); }
   function openDocs() {
-    var b = $('docsBody'); b.innerHTML = '<div class="card empty">Cargando tu documentación…</div>';
-    api({ action: 'docsMine' }).then(function (r) { if (!r || !r.ok) { b.innerHTML = '<div class="card empty">' + esc((r && r.error) || 'No se pudo cargar') + '</div>'; return; } state.docs = r; renderDocs(); })
-      .catch(function () { b.innerHTML = '<div class="card empty">No se pudo conectar. Revisa la cobertura y vuelve a entrar en la pestaña.</div>'; });
+    var b = $('docsBody'), old = state.docs && state.team && state.docsBy === state.team.name ? state.docs : cacheGet('gx.docs'), tk = state.team && state.team.t, seq = state.docsSeq = (state.docsSeq || 0) + 1;
+    if (old) { state.docs = old; state.docsBy = state.team.name; renderDocs(); } else b.innerHTML = '<div class="card empty">Cargando tu documentación…</div>';
+    var here = function () { return state.docsSeq === seq && state.team && state.team.t === tk; }; // sigue la misma persona y no hay nada más nuevo
+    api({ action: 'docsMine' }).then(function (r) {
+      if (!here()) return;
+      if (!r || !r.ok) { if (!old) b.innerHTML = '<div class="card empty">' + esc((r && r.error) || 'No se pudo cargar') + '</div>'; return; }
+      var same = old && JSON.stringify(old) === JSON.stringify(r); setDocs(r); if (!same && !$('dBack')) renderDocs(); // con un documento abierto no se toca la pantalla
+    }).catch(function () {
+      if (!here()) return;
+      if (!old) b.innerHTML = '<div class="card empty">No se pudo conectar. Revisa la cobertura y vuelve a entrar en la pestaña.</div>';
+      else if (!$('dBack') && !b.querySelector('.stale')) b.insertAdjacentHTML('afterbegin', '<p class="stale">Sin conexión: ves lo último que se cargó.</p>');
+    });
   }
   function docRow(i) {
     var st = DOC_ST[i.state] || DOC_ST.falta, sign = i.kind === 'sign', info = [];
@@ -1393,7 +1489,7 @@
       err(''); busy(true, 'Guardando el documento…');
       api({ action: 'docUpload', docId: i.id, expires: exp, files: parts.map(function (p) { return { mime: p.mime, name: p.name, base64: p.base64 }; }) }).then(function (r) {
         busy(false); if (!r || !r.ok) return err((r && r.error) || 'No se pudo guardar');
-        state.docs = r; docBack('Guardado: ' + i.title);
+        state.docsSeq++; setDocs(r); docBack('Guardado: ' + i.title);
       }).catch(function (e) { busy(false); err(e && e.server ? e.message : 'No se pudo conectar. Inténtalo con mejor cobertura.'); });
     };
   }
@@ -1457,7 +1553,7 @@
         err(''); busy(true, 'Firmando…');
         api({ action: 'docSign', docId: i.id, recId: i.recId, code: code, signature: pad.png(), values: vals, agent: navigator.userAgent }).then(function (r) {
           busy(false); if (!r || !r.ok) return err((r && r.error) || 'No se pudo firmar');
-          state.docs = r; docBack('Firmado. Te hemos enviado una copia en PDF.');
+          state.docsSeq++; setDocs(r); docBack('Firmado. Te hemos enviado una copia en PDF.');
         }).catch(function (e) { busy(false); err(e && e.server ? e.message : 'No se pudo conectar.'); });
       };
     }).catch(function () { busy(false); toast('No se pudo conectar'); });
@@ -1501,7 +1597,8 @@
       setTimeout(function () {
         if (window.__mockOffline) return rej(netError('Sin conexión'));
         if (/^team/.test(body.action) || body.teamSession) { // v45: acceso personal simulado (cualquier correo, PIN 123456, código 111111)
-          var meD = { name: 'Persona A', salary: false };
+          if (window.__mockLost && body.teamSession) return res({ ok: false, sessionError: true, error: 'Tu sesión ha caducado. Vuelve a entrar con tu correo y tu PIN.' });
+          var meD = { name: 'Persona A', salary: false }; if (/^corredor/i.test(body.email || '') || (state.team && state.team.role === 'corredor')) meD = { name: 'Corredor C', salary: false, role: 'corredor' }; // demo: un correo que empieza por «corredor» entra como corredor
           if (body.action === 'teamCodeRequest') return res({ ok: true, message: 'Si ese correo es del equipo, te llegará un código en unos segundos. Caduca en 10 minutos.' });
           if (body.action === 'teamLogout') return res({ ok: true });
           if (body.action === 'teamLogin' && body.pin !== '123456') return res({ ok: false, error: 'Correo o PIN incorrectos. (modo demo: 123456)' });
@@ -1563,15 +1660,17 @@
   /* ---------- eventos ---------- */
   $('loginBtn').addEventListener('click', function () { var pw = $('password').value.trim(); if (!pw) { $('loginError').textContent = 'Escribe la clave'; $('loginError').hidden = false; return; } $('loginError').hidden = true; doLogin(pw, $('remember').checked, false); });
   $('password').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('loginBtn').click(); });
-  $('logout').addEventListener('click', function () { if (state.team) { api({ action: 'teamLogout', teamSession: state.team.t }).catch(function () {}); } clearSession(); state.password = ''; $('password').value = ''; $('queueBanner').hidden = true; mine.res = null; show('loginView'); $('teamEmail').value = lsGet('gx.email') || ''; });
+  $('logout').addEventListener('click', function () { var tk = state.team && state.team.t; if (tk) api({ action: 'teamLogout', teamSession: tk }).catch(function () {}); leave(false); $('password').value = ''; $('teamEmail').value = lsGet('gx.email') || ''; });
   $('teamLoginBtn').addEventListener('click', function () { if (state.resetting) resetSave(); else teamLogin(); });
   $('resetBtn').addEventListener('click', resetRequest);
   ['teamEmail', 'teamPin', 'resetPin2'].forEach(function (i) { $(i).addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); $('teamLoginBtn').click(); } }); });
-  $('tabUpload').addEventListener('click', function () { show('formView'); });
+  $('tabUpload').addEventListener('click', function () { // tras enviar, la pestaña abre un gasto nuevo (antes volvía a salir el ya enviado, y era fácil mandarlo dos veces)
+    if (!state.sent) show('formView'); else if ($('fixSendBtn') && !$('fixSendBtn').hidden) show('doneView'); else resetForAnother();
+  });
   $('tabMine').addEventListener('click', openMine);
   $('tabDocs').addEventListener('click', function () { show('docsView'); openDocs(); });
   $('minePerson').addEventListener('change', onMinePersonChange);
-  $('mineBtn').addEventListener('click', loadMine);
+  $('mineBtn').addEventListener('click', function () { loadMine(); });
   $('minePin').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); loadMine(); } });
   $('pin').addEventListener('change', verifyPin); $('pin').addEventListener('input', updateStep2);
   $('person').addEventListener('change', onPersonChange);
@@ -1581,6 +1680,9 @@
   var supTimer = null; $('supplier').addEventListener('input', function () { clearTimeout(supTimer); supTimer = setTimeout(suggestConcept, 300); }); // concepto sugerido por el proveedor
   // pasos: marca de completado y resumen en cada cambio; cabecera que pliega/despliega; «Hecho, plegar»; «Cambiar» de la tarjeta de revisión
   $('expenseForm').addEventListener('input', updateSteps); $('expenseForm').addEventListener('change', updateSteps);
+  ['input', 'change', 'click'].forEach(function (ev) { $('expenseForm').addEventListener(ev, draftSoon); });
+  document.addEventListener('visibilitychange', function () { if (document.hidden) draftSave(); }); window.addEventListener('pagehide', draftSave);
+  $('draftDrop').addEventListener('click', function () { if (window.confirm('¿Borrar lo que habías rellenado, con sus fotos?')) resetForAnother(); });
   $('expenseForm').addEventListener('click', function (ev) {
     var t = ev.target, head = t.closest ? t.closest('.step') : null, cl = t.closest ? t.closest('.sdone') : null, rb = t.closest ? t.closest('.rbtn') : null;
     if (head) { var n = Number(head.parentNode.dataset.step); setCollapsed(n, !isCollapsed(n)); return; }
@@ -1634,6 +1736,8 @@
 
   /* ---------- arranque ---------- */
   var pw = savedPassword(), ts = readTs();
+  if (!ts) try { ['gx.ts', cacheKey('gx.docs'), cacheKey('gx.mine')].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {} // sesión caducada: fuera también lo que se guardó con ella
+  draftPurge();
   show('loginView'); $('teamEmail').value = lsGet('gx.email') || '';
   if (MOCK) { mockAiPresets(); if (/[?&]offline=1/.test(location.search)) window.__mockOffline = true; } // &offline=1: el servidor simulado falla por red (para probar la cola)
   if (MOCK) { $('loginError').textContent = 'MODO DEMO: cualquier correo y PIN 123456 (código 111111), o la clave "demo". No se guarda nada real.'; $('loginError').hidden = false; }

@@ -1,0 +1,231 @@
+/* Panel de administración (v47): menú lateral, barra superior e Inicio con cifras.
+   Se carga después de styles.css y admin.css y reutiliza sus variables, botones y tarjetas. */
+
+:root { --lateral: 232px; --superior: 62px; --sidebar: #2F5258; --sidebar-txt: rgba(255, 255, 255, .78); }
+html, body { height: 100%; }
+body.panel { background: var(--bg); font-size: 15px; }
+.ico { width: 20px; height: 20px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
+.ico.peq { width: 16px; height: 16px; }
+
+/* ---------- Acceso ---------- */
+.acceso-fondo { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: linear-gradient(160deg, var(--brand-dark) 0 42%, var(--bg) 42%); }
+.acceso-caja { width: 100%; max-width: 440px; background: #fff; border-radius: 18px; box-shadow: 0 18px 50px rgba(30, 50, 53, .25); padding: 28px 28px 22px; }
+.acceso-caja .logo-acceso { height: 44px; margin-bottom: 16px; display: block; background: var(--brand-dark); border-radius: 10px; padding: 6px 10px; width: fit-content; }
+.acceso-caja .logo-acceso img { height: 32px; width: auto; display: block; }
+.acceso-caja h1 { font-size: 1.35rem; margin: 0 0 4px; }
+.acceso-caja .peq { font-size: .85rem; color: var(--muted); margin: 0 0 14px; }
+.acceso-caja label.sub { margin-top: 10px; }
+.acceso-caja .btn { margin-top: 10px; }
+.acceso-caja .check { margin-top: 12px; font-size: 14px; }
+.acceso-caja .lgkey { margin-top: 16px; }
+.acceso-nota { font-size: .8rem; color: var(--muted); margin: 16px 0 0; }
+.acceso-nota a { color: var(--brand-light); font-weight: 700; }
+
+/* ---------- Estructura ---------- */
+.app { display: grid; grid-template-columns: var(--lateral) minmax(0, 1fr); min-height: 100vh; }
+.lateral { background: var(--sidebar); color: #fff; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; z-index: 30; }
+.lateral .logo-lat { padding: 18px 20px 12px; display: block; }
+.lateral .logo-lat img { height: 40px; width: auto; display: block; max-width: 100%; }
+.lateral nav { display: flex; flex-direction: column; padding: 6px 0; }
+.lateral nav.pie-menu { margin-top: auto; border-top: 1px solid rgba(255, 255, 255, .12); padding-bottom: 14px; }
+/* los botones del menú llevan la clase .tab que admin.js espera; aquí se anula el estilo de barra inferior de styles.css */
+.lateral nav a, .lateral nav button, .lateral nav .tab {
+  display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; padding: 10px 18px; margin: 1px 10px; border-radius: 10px; min-height: 0; width: auto; position: relative;
+  color: var(--sidebar-txt); text-decoration: none; font: inherit; font-weight: 600; font-size: .92rem; background: transparent; border: 0; cursor: pointer; text-align: left; box-shadow: none;
+}
+.lateral nav a:hover, .lateral nav button:hover { color: #fff; background: rgba(255, 255, 255, .08); }
+.lateral nav a.activa, .lateral nav .tab.active { color: #fff; background: rgba(255, 255, 255, .14); box-shadow: inset 3px 0 0 #8DBBC2; }
+.lateral nav a:focus-visible, .lateral nav button:focus-visible { outline: 3px solid #8DBBC2; outline-offset: -3px; }
+.lateral .texto { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lateral .version { font-size: .7rem; color: rgba(255, 255, 255, .45); padding: 6px 22px 0; }
+.insignia { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--danger); color: #fff; font-size: .72rem; font-weight: 800; line-height: 1; font-style: normal; }
+.insignia:empty { display: none; }
+.lateral .cont { font-size: 0; position: absolute; width: 1px; height: 1px; overflow: hidden; } /* el «(4)» que escribe admin.js, oculto: la cifra se copia a la insignia */
+
+.principal { min-width: 0; display: flex; flex-direction: column; }
+.superior { position: sticky; top: 0; z-index: 25; height: var(--superior); background: #fff; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; padding: 0 22px; min-width: 0; }
+.superior > * { min-width: 0; }
+.superior .empresa { font-weight: 800; font-size: 1rem; white-space: nowrap; flex-shrink: 0; }
+.superior .empresa small { display: block; font-size: .68rem; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.superior .dstate { color: var(--muted); font-size: 12.5px; }
+.superior .hueco { flex: 1; }
+.btn-icono { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 40px; height: 40px; padding: 0 10px; border-radius: 10px; border: 1.5px solid var(--line); background: #fff; color: var(--text); font: inherit; font-weight: 700; font-size: .85rem; cursor: pointer; position: relative; flex-shrink: 0; }
+.btn-icono:hover { background: var(--bg); }
+.btn-icono .insignia { position: absolute; top: -7px; right: -7px; }
+.btn-icono.redondo { border-radius: 50%; width: 40px; padding: 0; }
+.quien { display: inline-flex; align-items: center; gap: 8px; }
+.quien .avatar { flex-shrink: 0; width: 34px; height: 34px; border-radius: 50%; background: var(--brand); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: .85rem; }
+.quien .nombre { font-size: .82rem; font-weight: 600; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.superior #logout { display: none; } /* en el panel, «Salir» vive en el menú lateral */
+.lateral #logout { font-size: inherit; min-height: 0; border: 0; border-radius: 10px; padding: 10px 18px; margin: 1px 10px; color: var(--sidebar-txt); }
+
+main.contenido { max-width: 1480px; width: 100%; margin: 0; padding: 20px 24px 60px; }
+main.contenido > div[id^="tab-"] { max-width: none; margin: 0; }
+@media (min-width: 1100px) {
+  main.contenido #tab-liq, main.contenido #tab-imp, main.contenido #tab-mas { max-width: 820px; margin: 0; }
+  main.contenido #tab-his { max-width: 1200px; margin: 0; }
+  #revRight { top: calc(var(--superior) + 14px); max-height: calc(100vh - var(--superior) - 30px); }
+  .vwwrap { top: 0; }
+}
+.acard[data-p] { scroll-margin-top: calc(var(--superior) + 12px); }
+
+/* ---------- Inicio ---------- */
+.cab-vista { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
+.cab-vista h1 { font-size: 1.45rem; margin: 0; }
+.cab-vista .sub { color: var(--muted); font-size: .9rem; margin: 2px 0 0; display: block; }
+.cab-vista .acciones { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.btn.medio { width: auto; min-height: 42px; padding: 0 14px; font-size: .9rem; border-radius: 10px; margin: 0; gap: 8px; }
+.btn.medio .ico { width: 18px; height: 18px; }
+.btn.blanco { background: #fff; color: var(--text); border-color: var(--line); }
+.btn.blanco:hover { background: var(--bg); }
+.kpis-inicio { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.kpis-inicio .kpi-tarjeta:nth-child(odd):last-child { grid-column: 1 / -1; }
+.kpi-tarjeta { display: flex; align-items: center; gap: 12px; background: #fff; border-radius: 14px; padding: 12px 16px; box-shadow: var(--sombra); text-decoration: none; color: inherit; border: 0; border-left: 5px solid var(--c, var(--muted)); transition: transform .1s, box-shadow .1s; font: inherit; text-align: left; cursor: pointer; min-height: 84px; }
+.kpi-tarjeta:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(30, 50, 53, .12); }
+.kpi-tarjeta .icono-circulo { background: color-mix(in srgb, var(--c, var(--muted)) 14%, white); color: var(--c, var(--muted)); }
+.kpi-tarjeta .cifra { display: block; font-size: 1.4rem; font-weight: 800; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.kpi-tarjeta .cifra small { font-size: 1rem; font-weight: 700; color: var(--muted); margin-left: 2px; }
+.kpi-tarjeta .etiqueta { display: block; font-size: .7rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; font-weight: 700; margin-top: 4px; line-height: 1.2; }
+.kpi-tarjeta .peq { display: block; font-size: .76rem; color: var(--muted); margin-top: 3px; }
+.kpi-tarjeta .kbar { margin-top: 6px; height: 5px; }
+.kpi-tarjeta .txt { min-width: 0; flex: 1; }
+.c-ok { --c: var(--ok); } .c-aviso { --c: #C98A00; } .c-error { --c: var(--danger); } .c-azul { --c: #2E86DE; } .c-marca { --c: var(--brand); } .c-neutro { --c: #8A9A9D; }
+.icono-circulo { width: 38px; height: 38px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; background: var(--tinte); color: var(--brand-dark); }
+.icono-circulo.ok { background: #E4F5EA; color: var(--ok); }
+.icono-circulo.aviso { background: #FFF4DA; color: #9A6400; }
+.icono-circulo.error { background: #FDE8EA; color: var(--danger); }
+.icono-circulo.azul { background: #E7F1FC; color: #2E86DE; }
+.icono-circulo.neutro { background: #EEF2F2; color: var(--muted); }
+
+.inicio-rejilla { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.inicio-rejilla .columna { display: grid; gap: 16px; }
+.tarjeta { background: #fff; border-radius: 14px; box-shadow: var(--sombra); padding: 18px 20px; margin: 0; }
+.tarjeta h2 { font-size: 1rem; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+.tarjeta .cab-tarjeta { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.tarjeta .cab-tarjeta h2 { margin: 0; }
+.enlace-ver { font-size: .82rem; font-weight: 700; color: var(--brand-light); background: none; border: 0; padding: 0; font-family: inherit; cursor: pointer; white-space: nowrap; }
+.enlace-ver:hover { text-decoration: underline; }
+.grupo-pend { font-size: .74rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 14px 0 2px; }
+.grupo-pend:first-of-type { margin-top: 0; } .grupo-pend span { font-weight: 600; }
+/* detalle bajo «Hoy»: cuadre y presupuesto, en dos columnas si caben */
+.pan-hoy { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 16px; align-items: start; }
+.pan-hoy > .card { margin: 0; scroll-margin-top: calc(var(--superior) + 12px); }
+@media (min-width: 1181px) { .pan-hoy { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+#btnMenu { display: none !important; }
+.pendientes { list-style: none; margin: 0; padding: 0; }
+.pendientes li { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.pendientes li:last-child { border-bottom: 0; }
+.pendientes .que { font-size: .88rem; line-height: 1.35; min-width: 0; }
+.pendientes .que strong { display: block; }
+.pendientes .que .peq { display: block; font-size: .78rem; color: var(--muted); }
+.pendientes .acciones { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.btn.mini { width: auto; min-height: 34px; padding: 0 10px; font-size: .78rem; border-radius: 8px; margin: 0; gap: 5px; }
+.btn.mini .ico { width: 15px; height: 15px; }
+.btn.mini.lleno { background: #3D6F77; border-color: #3D6F77; color: #fff; }
+.vacio { display: flex; align-items: center; gap: 12px; padding: 18px 8px; color: var(--muted); font-size: .9rem; }
+.mes-rejilla { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.mes-dato { background: var(--bg); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.mes-dato .v { font-size: clamp(.9rem, 1.2vw, 1.15rem); font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.mes-dato .l { font-size: .7rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; font-weight: 700; margin-top: 2px; }
+.mes-dato .s { font-size: .76rem; color: var(--muted); margin-top: 4px; }
+.barra-h { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: 6px; }
+.barra-h span { display: block; height: 100%; background: var(--brand); border-radius: 4px; }
+.barra-h.aviso span { background: #C98A00; } .barra-h.error span { background: var(--danger); }
+.lista-simple { list-style: none; margin: 8px 0 0; padding: 0; font-size: .86rem; }
+.lista-simple li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+.lista-simple li:last-child { border-bottom: 0; }
+.lista-simple .izq { min-width: 0; }
+.lista-simple .izq small { display: block; color: var(--muted); font-size: .76rem; }
+.lista-simple b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lista-simple b.error { color: var(--danger); } .lista-simple b.aviso { color: #9A6400; } .lista-simple b.ok { color: var(--ok); }
+.punto { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: middle; background: #C9D4D6; }
+.punto.ok { background: var(--ok); } .punto.aviso { background: #C98A00; } .punto.error { background: var(--danger); }
+.esqueleto { background: linear-gradient(90deg, var(--line) 25%, #EEF3F3 50%, var(--line) 75%); background-size: 200% 100%; animation: brillo 1.2s infinite; border-radius: 8px; height: 14px; margin: 8px 0; }
+@keyframes brillo { to { background-position: -200% 0; } }
+
+/* ---------- Pantallas estrechas ---------- */
+@media (max-width: 1180px) {
+  .inicio-rejilla { grid-template-columns: 1fr; }
+  .superior .empresa small { display: none; }
+}
+@media (max-width: 980px) {
+  :root { --lateral: 72px; }
+  .lateral .logo-lat { padding: 14px 10px 8px; }
+  .lateral .logo-lat img { height: 28px; width: 52px; object-fit: cover; object-position: left; }
+  .lateral nav a, .lateral nav button, .lateral nav .tab, .lateral #logout { justify-content: center; padding: 12px 0; margin: 2px 10px; }
+  .lateral .texto, .lateral .version { display: none; }
+  .lateral .insignia { position: absolute; top: 4px; right: 6px; min-width: 18px; height: 18px; font-size: .66rem; }
+  .quien .nombre { display: none; }
+  .superior .empresa { display: none; }
+}
+@media (max-width: 700px) {
+  .app { grid-template-columns: 1fr; }
+  .lateral { position: fixed; top: auto; bottom: 0; left: 0; right: 0; height: auto; flex-direction: row; align-items: stretch; padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 -4px 16px rgba(0, 0, 0, .18); }
+  .lateral .logo-lat, .lateral .version { display: none; }
+  .lateral nav { flex: 1; flex-direction: row; padding: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .lateral nav::-webkit-scrollbar { display: none; }
+  .lateral nav.pie-menu { flex: 0 0 auto; margin: 0; border-top: 0; border-left: 1px solid rgba(255, 255, 255, .12); padding: 0; }
+  .lateral nav a, .lateral nav button, .lateral nav .tab, .lateral #logout { flex: 0 0 auto; min-width: 68px; flex-direction: column; gap: 3px; padding: 8px 6px 6px; margin: 0; border-radius: 0; font-size: .62rem; min-height: 58px; }
+  .lateral .texto { display: block; flex: 0 0 auto; max-width: 100%; text-align: center; }
+  .lateral nav a.activa, .lateral nav .tab.active { box-shadow: inset 0 3px 0 #8DBBC2; background: rgba(255, 255, 255, .12); }
+  .lateral .insignia { top: 3px; right: auto; left: calc(50% + 6px); }
+  /* v52: cuatro accesos fijos y «Más», que abre el resto encima de la barra (antes había que deslizar para encontrarlos) */
+  .lateral nav#tabs { display: grid; grid-template-columns: repeat(15, minmax(0, 1fr)); overflow: visible; }
+  .lateral nav#tabs > * { min-width: 0; width: auto; grid-column: span 3; }
+  .lateral nav#tabs > .resto { grid-column: span 5; }
+  .lateral nav#tabs[hidden] { display: none; }
+  .lateral #btnMenu { display: flex !important; }
+  .lateral #btnMenu.activa, .lateral.abierto #btnMenu { box-shadow: inset 0 3px 0 #8DBBC2; background: rgba(255, 255, 255, .12); color: #fff; }
+  .lateral:not(.abierto) .resto, .lateral:not(.abierto) .pie-menu { display: none; }
+  .lateral.abierto { display: block; border-radius: 16px 16px 0 0; }
+  .lateral.abierto .resto { order: -1; }
+  .lateral.abierto nav.pie-menu { border-left: 0; border-top: 1px solid rgba(255, 255, 255, .12); }
+  .lateral.abierto #logout { width: 100%; flex-direction: row; justify-content: center; gap: 8px; font-size: .8rem; min-height: 48px; }
+  .superior { padding: 0 12px; gap: 8px; height: 56px; }
+  .btn-icono.texto-oculto span { display: none; }
+  main.contenido { padding: 14px 12px 100px; }
+  .kpis-inicio { gap: 8px; }
+  .kpi-tarjeta { padding: 12px; gap: 10px; min-height: 0; }
+  .kpi-tarjeta .cifra { font-size: 1.25rem; }
+  .kpi-tarjeta .icono-circulo { display: none; }
+  .cab-vista h1 { font-size: 1.2rem; }
+  .cab-vista .acciones { width: 100%; }
+  .cab-vista { margin-bottom: 12px; }
+  .cab-vista .acciones .btn { flex: 1 1 auto; }
+  #tab-ini .cab-vista .acciones { flex-wrap: nowrap; gap: 6px; }
+  #tab-ini .cab-vista .acciones .btn { flex: 1 1 0; min-width: 0; flex-direction: column; gap: 2px; font-size: .72rem; line-height: 1.15; padding: 7px 4px; white-space: normal; text-align: center; }
+  .pendientes li { grid-template-columns: 30px minmax(0, 1fr) auto; gap: 10px; }
+  .pendientes .icono-circulo { width: 30px; height: 30px; } .pendientes .icono-circulo .ico { width: 17px; height: 17px; }
+  .btn.mini { min-height: 40px; }
+  .mes-rejilla { grid-template-columns: 1fr 1fr; }
+  .tarjeta { padding: 14px; }
+  .toast { bottom: 80px; }
+}
+@media print {
+  .lateral, .superior, .cab-vista .acciones, .velo { display: none !important; }
+  .app { display: block; }
+  main.contenido { padding: 0; max-width: none; }
+  .tarjeta { box-shadow: none; border: 1px solid #ddd; }
+}
+
+/* v47.1: en el panel el menú lateral ocupa 232 px, así que «Revisar» se queda sin sitio antes que en la versión clásica.
+   Hasta 1631 px de ventana: tabla + columna de liquidación; las cifras y el gráfico de la izquierda pasan debajo. */
+@media (min-width: 1100px) and (max-width: 1631px) {
+  body.panel .revgrid { grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; }
+  body.panel #revLeft { grid-column: 1 / -1; order: 3; }
+  body.panel #revMain { order: 1; }
+  body.panel #revRight { order: 2; }
+  body.panel .gt .tdev, body.panel .gt .tddoc { display: none; }
+  body.panel .gt .xtra { display: block; }
+  body.panel .gt .tdact { white-space: normal; min-width: 170px; }
+  body.panel .gt .tdact .abtn { margin: 2px 4px 2px 0; }
+  body.panel #revRight .sec { flex-wrap: wrap; }
+  body.panel.viewer-open .revgrid { grid-template-columns: minmax(0, 1fr); }
+  body.panel.viewer-open #revRight { display: none; }
+}
+/* filas de la columna «Pendiente de liquidar»: la etiqueta de estado no se estira y el importe no se parte */
+#revRight .qrow { align-items: center; }
+#revRight .qrow .pill { align-self: center; white-space: nowrap; height: auto; }
+#revRight .qrow .n { white-space: nowrap; }
+/* v47.3: ventanas, visor, espera y avisos por encima del menú lateral (30) y la barra superior (25) */
+body.panel .fixwrap { z-index: 40; } body.panel .vwwrap { z-index: 41; } body.panel .busy { z-index: 45; } body.panel .toast { z-index: 46; }
