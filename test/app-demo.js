@@ -1,0 +1,104 @@
+/* Datos y servidor de mentira de la demostración. Solo se descarga con ?mock=1: en el uso normal no viaja. */
+window.DEMO_APP = function (K) {
+  'use strict';
+  var ai = K.ai, docTypes = K.docTypes, done = K.done, esc = K.esc, mine = K.mine, netError = K.netError, state = K.state, submit = K.submit, todayISO = K.todayISO;
+  /* ---------- servidor simulado (solo ?mock=1) ---------- */
+  var mockDb = /[?&]seed=1/.test(location.search) ? [ // datos de ejemplo solo en modo demo (?mock=1&seed=1)
+    { id: 'D1', clientId: 'a', reimb: true, date: '2026-11-05', event: 'Leyenda de Tartessos · 21–24 ene', concept: 'Diésel', supplier: 'Repsol', amount: 14, person: 'Persona A', status: 'Liquidado', paidOn: '2026-11-30' },
+    { id: 'D2', clientId: 'b', reimb: true, date: '2026-11-11', event: 'Leyenda de Tartessos · 21–24 ene', concept: 'Hotel/Apartamentos', supplier: 'Hotel Sol', amount: 186.16, person: 'Persona A', status: 'Pendiente' },
+    { id: 'D3', clientId: 'c', reimb: true, date: '2026-11-18', event: 'Mediterranean Epic · 4 feb', concept: 'Comida', supplier: 'Bar Pepe', amount: 42.5, person: 'Persona A', status: 'Pendiente', review: 'Incidencia', reviewNote: 'La foto no se lee' },
+    { id: 'D4', clientId: 'd', reimb: true, date: '2026-11-20', event: 'Mediterranean Epic · 4 feb', concept: 'Peajes/Parking', supplier: '', amount: 9.8, person: 'Persona A', status: 'Liquidado', paidOn: '2026-12-10' },
+    { id: 'D5', clientId: 'e', reimb: true, date: '2026-12-02', event: 'Gastos generales (sin evento)', concept: 'Supermercado', supplier: 'Mercadona', amount: 23.4, person: 'Persona A', status: 'Anulado' },
+    { id: 'D6', clientId: 'f', reimb: true, date: '2026-12-04', event: 'Mediterranean Epic · 4 feb', concept: 'Diésel', supplier: 'Repsol', amount: 61.3, person: 'Persona A', status: 'Liquidado', paidOn: '2026-12-10' }] : [];
+  function mockAiPresets() { // respuestas de ejemplo de la lectura (también en window.__mockAiPresets para pruebas)
+    var f = todayISO(); if (f > '2026-11-14') f = '2026-11-14';
+    var base = function (o) { return { ok: true, remaining: 18, data: Object.assign({ legible: true, tipoDocumento: null, proveedor: null, nifEmisor: null, nifValido: null, numeroDocumento: null, fecha: null, total: null, moneda: 'EUR', iva: [], aNombreDelClub: null, concepto: null, notas: '', dudas: [] }, o) }; };
+    var P = {
+      factura1: base({ tipoDocumento: 'Factura completa', proveedor: 'Estación de Servicio El Pino S.L.', nifEmisor: 'B12345674', nifValido: true, numeroDocumento: 'F-2026-0412', fecha: f, total: 60.5, iva: [{ tipo: 21, base: 50, cuota: 10.5 }], aNombreDelClub: true, concepto: 'Diésel' }),
+      factura2: base({ tipoDocumento: 'Factura completa', proveedor: 'Supermercados La Vega S.A.', nifEmisor: 'A28000727', nifValido: true, numeroDocumento: 'A-77310', fecha: f, total: 57.2, iva: [{ tipo: 10, base: 30, cuota: 3 }, { tipo: 21, base: 20, cuota: 4.2 }], aNombreDelClub: true, concepto: 'Supermercado' }),
+      ticket: base({ tipoDocumento: 'Ticket / factura simplificada', proveedor: 'Bar Pepe', numeroDocumento: 'T-0087', fecha: f, total: 12.4, iva: [{ tipo: 10, base: 11.27, cuota: 1.13 }], aNombreDelClub: false, concepto: 'Comida' }),
+      ilegible: base({ legible: false }),
+      nodisponible: { ok: false, error: 'La lectura automática no está disponible', unavailable: true },
+      chf: base({ tipoDocumento: 'Ticket / factura simplificada', proveedor: 'Migros Zürich', fecha: f, total: 45.3, moneda: 'CHF', concepto: 'Comida' })
+    };
+    window.__mockAiPresets = window.__mockAiPresets || P; return P;
+  }
+  function mockApi(body, onProgress) { // onProgress: en «submit» simula una subida por tramos (progreso real en producción vía XHR)
+    return new Promise(function (res, rej) {
+      (window.__mockLog = window.__mockLog || []).push({ action: body.action, env: body.env, pin: body.pin, data: body.data, files: (body.files || []).map(function (f) { return { name: f.name, mime: f.mime, len: String(f.base64 || '').length }; }) }); // solo demo: permite comprobar qué se envía
+      var aiRes = null, delay = 350;
+      if (body.action === 'submit' && onProgress && !window.__mockOffline) {
+        var total = JSON.stringify(body).length, steps = 8, k = 0, tick = typeof window.__mockUploadMs === 'number' ? window.__mockUploadMs : 180;
+        delay = steps * tick + 600;
+        (function up() { k++; if (k < steps) { onProgress(Math.round(total * k / steps), total, false); setTimeout(up, tick); } else onProgress(total, total, true); })();
+      }
+      if (body.action === 'extract') { // lectura simulada: window.__mockAi (objeto o función(body, n) con la respuesta completa) y window.__mockAiDelay (ms o función(n))
+        var aiN = window.__mockAiCalls = (window.__mockAiCalls || 0) + 1, aiR = window.__mockAi, aiD = window.__mockAiDelay;
+        if (typeof aiR === 'function') aiR = aiR(body, aiN);
+        aiRes = aiR || mockAiPresets().factura1; delay = typeof aiD === 'function' ? aiD(aiN) : (typeof aiD === 'number' ? aiD : 800);
+      }
+      setTimeout(function () {
+        if (window.__mockOffline) return rej(netError('Sin conexión'));
+        if (/^team/.test(body.action) || body.teamSession) { // v45: acceso personal simulado (cualquier correo, PIN 123456, código 111111)
+          if (window.__mockLost && body.teamSession) return res({ ok: false, sessionError: true, error: 'Tu sesión ha caducado. Vuelve a entrar con tu correo y tu PIN.' });
+          if (body.action === 'teamBatch') return Promise.all(body.items.map(function (a) { return mockApi({ action: a, teamSession: body.teamSession }); })).then(function (l) { res({ ok: true, batch: l }); });
+          var meD = { name: 'Persona A', salary: false }; if (/^corredor/i.test(body.email || '') || (state.team && state.team.role === 'corredor')) meD = { name: 'Corredor C', salary: false, role: 'corredor' }; // demo: un correo que empieza por «corredor» entra como corredor
+          if (body.action === 'teamCodeRequest') return res({ ok: true, message: 'Si ese correo es del equipo, te llegará un código en unos segundos. Caduca en 10 minutos.' });
+          if (body.action === 'teamLogout') return res({ ok: true });
+          if (body.action === 'teamLogin' && body.pin !== '123456') return res({ ok: false, error: 'Correo o PIN incorrectos. (modo demo: 123456)' });
+          if (body.action === 'teamSetPin' && body.code !== '111111') return res({ ok: false, error: 'Código incorrecto. Te quedan 4 intentos. (modo demo: 111111)' });
+          if (body.action === 'teamLogin' || body.action === 'teamSetPin' || body.action === 'teamMe') {
+            return mockApi({ action: 'login', password: 'demo' }).then(function (r) { r.config.events = r.config.events.filter(function (e) { return e.id !== 'proy'; }); res({ ok: true, session: body.action === 'teamMe' ? undefined : 'd'.repeat(96), config: r.config, me: meD }); });
+          }
+          if (/^doc/.test(body.action)) { // v46: documentación simulada
+            var md = window.__mockDocs = window.__mockDocs || { items: [
+              { kind: 'up', id: 'dni', title: 'DNI o NIE (las dos caras)', required: true, state: 'falta', sides: ['Anverso', 'Reverso'], needsDate: true, hint: 'Foto nítida de cada cara, sin reflejos.' },
+              { kind: 'up', id: 'foto', title: 'Foto tipo carné', required: true, state: 'ok', date: '2026-12-10', sides: ['Foto'], hint: 'De frente, fondo claro.' },
+              { kind: 'up', id: 'licencia', title: 'Licencia federativa 2027', required: true, state: 'pronto', date: '2026-12-01', expires: '2026-12-31', sides: ['Licencia'], needsDate: true, hint: 'La de la RFEC.' },
+              { kind: 'up', id: 'cuenta', title: 'Certificado de titularidad de tu cuenta', required: true, state: 'falta', sides: ['Certificado'], hint: 'Lo descargas de tu banco.' },
+              { kind: 'up', id: 'conducir', title: 'Carnet de conducir (las dos caras)', required: false, state: 'falta', sides: ['Anverso', 'Reverso'], needsDate: true, hint: 'Si conduces la furgoneta.' },
+              { kind: 'sign', id: 'privacidad', title: 'Protección de datos personales', required: true, state: 'falta', intro: 'Te explicamos qué datos tuyos usa el club y para qué.' },
+              { kind: 'sign', id: 'imagen', title: 'Consentimiento de uso de imagen', required: true, state: 'ok', date: '2026-12-12' },
+              { kind: 'sign', id: 'material', recId: 'F-1', title: 'Acta de entrega de material · 15/12/2026', required: true, state: 'falta' }] };
+            var cnt = function () { var need = md.items.filter(function (x) { return x.required; }); return { ok: true, name: meD.name, role: 'staff', items: md.items, total: need.length, done: need.filter(function (x) { return /ok|pronto|club/.test(x.state); }).length }; };
+            var find = function () { return md.items.filter(function (x) { return x.id === body.docId && (x.recId || '') === (body.recId || ''); })[0]; };
+            if (body.action === 'docsMine') return res(cnt());
+            if (body.action === 'docUpload') { var u = find(); if (u.needsDate && !body.expires) return res({ ok: false, error: 'Indica la fecha de caducidad' }); u.state = 'ok'; u.date = todayISO(); u.expires = body.expires || ''; return res(Object.assign(cnt(), { saved: u.title })); }
+            if (body.action === 'docSignStart') { if (body.sendCode) return res({ ok: true, sent: true, email: 'pe…@ejemplo.es' }); var g = find(); return res({ ok: true, id: g.id, title: g.title, intro: 'Léelo con calma. Si tienes dudas, pregunta antes de firmar.', accept: 'He leído este documento y lo acepto.', html: '<p>De una parte, <b>C.D. PROBIKES MORÓN</b>… (texto de ejemplo).</p><h2>1. Objeto</h2><p>Texto de ejemplo del documento «' + esc(g.title) + '».</p><ul><li>Punto uno.</li><li>Punto dos.</li></ul>', fields: g.id === 'privacidad' ? [{ id: 'leido', type: 'check', label: 'He leído la información sobre protección de datos', required: true }] : (g.id === 'material' ? [{ id: 'obs', type: 'area', label: 'Observaciones', required: false }] : []) }); }
+            if (body.action === 'docSign') { if (body.code !== '111111') return res({ ok: false, error: 'Código incorrecto. Te quedan 4 intentos. (modo demo: 111111)' }); var s2 = find(); s2.state = s2.id === 'material' ? 'club' : 'ok'; s2.date = todayISO(); return res(Object.assign(cnt(), { signed: s2.title })); }
+            return res({ ok: false, error: 'Demo' });
+          }
+          var b2 = Object.assign({}, body, { password: 'demo', pin: '123456' }); delete b2.teamSession;
+          if (body.action === 'submit') { var pay = body.data.payer; b2.data = Object.assign({}, body.data, { person: pay === 'yo' ? meD.name : (pay === 'tarjeta' ? 'Tarjeta empresa' : 'Proveedor') }); }
+          if (body.action === 'mine') { b2.person = meD.name; return mockApi(b2).then(function (r) { r.club = mockDb.filter(function (x) { return x.person !== meD.name && x.by === meD.name; }).map(function (x) { return { date: x.date, event: x.event, concept: x.concept, supplier: x.supplier, amount: x.amount, payer: x.person === 'Tarjeta empresa' ? 'Tarjeta del club' : 'Transferencia del club', status: x.person === 'Tarjeta empresa' ? 'No se liquida' : x.status }; }); r.clubTotal = r.club.reduce(function (t, x) { return t + Number(x.amount); }, 0); res(r); }); }
+          return mockApi(b2).then(function (r) { if (body.action === 'submit' && r.ok) { var last = mockDb[mockDb.length - 1]; if (last) last.by = meD.name; } res(r); });
+        }
+        if (body.password !== 'demo') return res({ ok: false, error: 'Clave incorrecta (modo demo: usa "demo")' });
+        if (body.action === 'extract') { if (!body.files || !body.files.length) return res({ ok: false, error: 'Faltan archivos', unavailable: false }); return res(JSON.parse(JSON.stringify(aiRes))); }
+        if (['pin', 'submit', 'mine'].indexOf(body.action) >= 0 && (body.action === 'submit' ? body.data.person : body.person) !== 'Tarjeta empresa' && body.pin !== '123456') return res({ ok: false, pinError: true, error: 'PIN incorrecto (modo demo: 123456)' });
+        if (body.action === 'pin') return res({ ok: true, salary: body.person === 'Persona A' });
+        if (body.action === 'submit' && window.__mockDup && !body.force) return res({ ok: false, duplicate: true, message: 'Ya hay un gasto igual (demo).' });
+        if (body.action === 'login') return res({ ok: true, config: { ai: !window.__mockNoAi, docTypes: Array.isArray(window.__mockDocTypes) ? window.__mockDocTypes : undefined, // window.__mockDocTypes: lista de tipos de documento para probar los chips extra
+          persons: ['Tarjeta empresa', 'Persona A', 'Persona B', 'Persona C'].map(function (n) { return { name: n, reimbursable: n !== 'Tarjeta empresa', noPin: n === 'Tarjeta empresa' }; }),
+          events: [{ id: 'e1', label: 'Evento de ejemplo 1', quarter: 1 }, { id: 'e2', label: 'Evento de ejemplo 2', quarter: 2 }, { id: 'proy', label: 'Proyecto de ejemplo (todo el año)', quarter: 0, project: true }, { id: 'general', label: 'Gastos generales (sin evento)', quarter: 0 }],
+          concepts: ['Vuelos/Barco', 'Diésel', 'Peajes/Parking', 'Comida', 'Hotel/Apartamentos', 'Supermercado', 'Otros', 'Honorarios profesionales', 'Media/Filmaker', 'Social media'],
+          irpfConcepts: ['Honorarios profesionales', 'Media/Filmaker', 'Social media'],
+          ivaDefaults: { 'Diésel': '21', 'Peajes/Parking': '21', 'Hotel/Apartamentos': '10', 'Comida': '10', 'Coche de alquiler': '21' } } });
+        if (body.action === 'submit') {
+          var dup = mockDb.filter(function (x) { return x.clientId === body.clientId; })[0]; if (dup) return res({ ok: true, id: dup.id, already: true, reimbursable: dup.reimb });
+          var id = 'DEMO-' + (mockDb.length + 1), reimb = body.data.person !== 'Tarjeta empresa';
+          var evLabel = { e1: 'Evento de ejemplo 1', e2: 'Evento de ejemplo 2', proy: 'Proyecto de ejemplo (todo el año)', general: 'Gastos generales (sin evento)' }[body.data.eventId] || body.data.eventId; // como el servidor real: «mine» devuelve la etiqueta del evento
+          mockDb.push({ id: id, clientId: body.clientId, reimb: reimb, date: body.data.date, event: evLabel, concept: body.data.concept, supplier: body.data.supplier, amount: body.data.amount, person: body.data.person, status: reimb ? 'Pendiente' : 'No aplica', paidOn: '' });
+          console.log('[demo] gasto guardado', id, body.data); return res({ ok: true, id: id, reimbursable: reimb, auto: !!window.__mockAuto });
+        }
+        if (body.action === 'mine') {
+          var mine = mockDb.filter(function (x) { return x.person === body.person; }), sum = function (st) { return mine.filter(function (x) { return x.status === st; }).reduce(function (a, x) { return a + x.amount; }, 0); };
+          return res({ ok: true, person: body.person, reimbursable: body.person !== 'Tarjeta empresa', pending: sum('Pendiente'), paid: sum('Liquidado'), total: mine.reduce(function (a, x) { return a + x.amount; }, 0), count: mine.length,
+            items: mine.map(function (x) { return { date: x.date, event: x.event, concept: x.concept, supplier: x.supplier, amount: x.amount, status: x.status, paidOn: x.paidOn || '', review: x.review || '', reviewNote: x.reviewNote || '' }; }) });
+        }
+        res({ ok: false, error: 'Acción desconocida' });
+      }, delay);
+    });
+  }
+  return { mockApi: mockApi, mockAiPresets: mockAiPresets };
+};

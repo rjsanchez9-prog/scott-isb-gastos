@@ -14,7 +14,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-180.png">
-  <link rel="stylesheet" href="styles.css?v=52">
+  <link rel="stylesheet" href="styles.css?v=53">
 </head>
 <body>
   <header class="top">
@@ -72,6 +72,7 @@
 
     <!-- FORMULARIO -->
     <section id="formView" class="view" hidden>
+      <div id="todoCard" class="card todocard" role="region" aria-label="Lo que tienes pendiente" hidden></div>
       <div id="draftBar" class="draftbar" role="status" hidden><span>Hemos recuperado el gasto que dejaste a medias.</span><button id="draftDrop" type="button">Empezar de cero</button></div>
       <form id="expenseForm" novalidate autocomplete="off">
 
@@ -308,6 +309,6 @@
 
   <script src="config.js"></script>
   <script src="scan.js"></script>
-  <script src="app.js?v=52"></script>
+  <script src="app.js?v=53"></script>
 </body>
 </html>
