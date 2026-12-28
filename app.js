@@ -1603,13 +1603,15 @@
   }
 
   /* ---------- v54: pedir material (solo corredores; el catálogo lo da el servidor) ---------- */
-  var mat = { info: null, scott: null, lines: [], how: '', addr: '', cid: '', sig: '', sel: null, seq: 0, sent: null, by: '' };
-  function matReset() { mat = { info: null, scott: null, lines: [], how: '', addr: '', cid: '', sig: '', sel: null, seq: mat.seq + 1, sent: null, by: '' }; }
-  function matSave() { if (!state.team) return; lsSet(cacheKey('gx.matd'), JSON.stringify({ by: state.team.name, lines: mat.lines, how: mat.how, addr: mat.addr, cid: mat.cid, sig: mat.sig })); }
+  var mat = { info: null, scott: null, lines: [], how: '', ship: {}, cid: '', sig: '', sel: null, seq: 0, sent: null, by: '' };
+  function matReset() { mat = { info: null, scott: null, lines: [], how: '', ship: {}, cid: '', sig: '', sel: null, seq: mat.seq + 1, sent: null, by: '' }; }
+  function matSave() { if (!state.team) return; lsSet(cacheKey('gx.matd'), JSON.stringify({ by: state.team.name, lines: mat.lines, how: mat.how, cid: mat.cid, sig: mat.sig })); } // los datos de envío no se guardan nunca en el móvil: se rellenan en cada pedido
+  var MSHIP = [['name', 'Nombre', 40], ['last', 'Apellidos', 60], ['tel', 'Teléfono de contacto', 20, 'tel'], ['addr', 'Dirección: calle, número y piso', 120], ['cp', 'Código postal', 5, 'numeric'], ['city', 'Población', 60], ['prov', 'Provincia'], ['more', 'Indicaciones para el reparto (opcional)', 150]];
+  function matHash(s) { var h = 5381; for (var i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return s.length + '.' + h.toString(36); }
   function matLoad() { // lo que quedó a medias en este móvil
     if (mat.by === state.team.name) return;
     matReset(); mat.by = state.team.name;
-    try { var d = JSON.parse(lsGet(cacheKey('gx.matd')) || 'null'); if (d && d.by === mat.by) { mat.lines = Array.isArray(d.lines) ? d.lines : []; mat.how = d.how || ''; mat.addr = d.addr || ''; mat.cid = d.cid || ''; mat.sig = d.sig || ''; } } catch (e) {}
+    try { var d = JSON.parse(lsGet(cacheKey('gx.matd')) || 'null'); if (d && d.by === mat.by) { mat.lines = Array.isArray(d.lines) ? d.lines : []; mat.how = d.how || ''; mat.cid = d.cid || ''; mat.sig = d.sig || ''; } } catch (e) {}
   }
   function openMat() {
     show('matView'); matLoad();
@@ -1645,9 +1647,12 @@
       h += '<div class="card"><div class="dhead"><b>Tu pedido</b><span>' + n + (n === 1 ? ' artículo' : ' artículos') + '</span></div><ul class="mlist">' + mat.lines.map(function (l, i) {
         return '<li><span><small class="mbr">' + esc(l.brand) + '</small><b>' + esc(l.title) + '</b>' + (l.info ? '<small>' + esc(l.info) + '</small>' : '') + (l.note ? '<small>Nota: ' + esc(l.note) + '</small>' : '') + '</span><em>' + esc(matQty(l.qty)) + '</em><button type="button" data-del="' + i + '" aria-label="Quitar ' + esc(l.title) + '">' + icon('close', 20) + '</button></li>';
       }).join('') + '</ul></div>'
-        + '<div class="card"><b>¿Cómo quieres recibirlo?</b><div class="dtiles mhow" role="radiogroup" aria-label="Entrega">' + [['carrera', 'En la próxima carrera', mat.info.race ? 'La siguiente del calendario: ' + mat.info.race : 'Te lo llevamos allí'], ['casa', 'Enviar a casa', 'Te pedimos la dirección']].map(function (o) {
+        + '<div class="card"><b>¿Cómo quieres recibirlo?</b><div class="dtiles mhow" role="radiogroup" aria-label="Entrega">' + [['carrera', 'En la próxima carrera', mat.info.race ? 'La siguiente del calendario: ' + mat.info.race : 'Te lo llevamos allí'], ['casa', 'Enviar a casa', 'Rellena los datos de entrega']].map(function (o) {
           return '<button type="button" class="dtile' + (mat.how === o[0] ? ' on' : '') + '" role="radio" aria-checked="' + (mat.how === o[0]) + '" data-how="' + o[0] + '"><b>' + o[1] + '</b><small>' + esc(o[2]) + '</small></button>'; }).join('') + '</div>'
-        + '<div id="mAddrBox"' + (mat.how === 'casa' ? '' : ' hidden') + '><label for="mAddr">Dirección de envío</label><textarea id="mAddr" rows="3" maxlength="250" autocomplete="street-address" placeholder="Calle y número, código postal, localidad y teléfono">' + esc(mat.addr) + '</textarea></div>'
+        + '<div id="mAddrBox"' + (mat.how === 'casa' ? '' : ' hidden') + '><p class="note">Rellena los datos de quien recibe este pedido. Se piden cada vez, por si la dirección cambia.</p>' + MSHIP.map(function (f) {
+          var id = 'mS_' + f[0], v = mat.ship[f[0]] || '', lb = '<label for="' + id + '">' + f[1] + '</label>';
+          if (f[0] === 'prov') return lb + '<select id="' + id + '" autocomplete="off"><option value="">Elige la provincia…</option>' + mat.info.prov.slice().sort(function (a, b) { return a.localeCompare(b, 'es'); }).map(function (p) { return '<option' + (p === v ? ' selected' : '') + '>' + esc(p) + '</option>'; }).join('') + '</select>';
+          return lb + '<input id="' + id + '" type="text"' + (f[3] ? ' inputmode="' + f[3] + '"' : '') + ' maxlength="' + f[2] + '" autocomplete="off" value="' + esc(v) + '">'; }).join('') + '</div>'
         + '<p id="mSendErr" class="error" role="alert" hidden></p><button type="button" class="btn primary big" id="mSend" style="margin-top:16px">Enviar solicitud</button></div>';
     }
     $('matBody').innerHTML = h; mat.sel = null;
@@ -1658,7 +1663,7 @@
       mat.how = b.dataset.how; matSave(); $('mAddrBox').hidden = mat.how !== 'casa'; $('mSendErr').hidden = true;
       Array.prototype.forEach.call($('matBody').querySelectorAll('[data-how]'), function (x) { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
     }; });
-    $('mAddr').oninput = function () { mat.addr = this.value; matSave(); };
+    MSHIP.forEach(function (f) { $('mS_' + f[0]).oninput = $('mS_' + f[0]).onchange = function () { mat.ship[f[0]] = this.value; }; });
     $('mSend').onclick = matSend;
   }
   /* Elegir artículo: lista (o buscador en Scott) y, debajo, solo lo que ese artículo necesita */
@@ -1727,13 +1732,27 @@
     $('mErr').textContent = bad; $('mErr').hidden = !bad; if (bad) return;
     l.info = info.join(', '); mat.lines.push(l); matSave(); matRender(); window.scrollTo(0, 0); toast('Añadido: ' + l.title);
   }
+  /** Primer dato de envío que falta o está mal: [campo, aviso] (el servidor hace la misma comprobación) */
+  function matShipBad() {
+    var v = function (k) { return (mat.ship[k] || '').trim(); }, P = mat.info.prov, cp = v('cp');
+    if (v('name').length < 2) return ['name', 'Falta el nombre.'];
+    if (v('last').length < 2) return ['last', 'Faltan los apellidos.'];
+    if (!/^[6-9]\d{8}$/.test(v('tel').replace(/[\s.()-]/g, '').replace(/^(\+|00)34/, ''))) return ['tel', 'El teléfono debe tener 9 cifras.'];
+    if (v('addr').length < 5 || !/\d|s\/n/i.test(v('addr'))) return ['addr', 'Escribe la calle y el número (o s/n).'];
+    if (!/^(0[1-9]|[1-4]\d|5[0-2])\d{3}$/.test(cp)) return ['cp', 'El código postal debe tener 5 cifras.'];
+    if (v('city').length < 2) return ['city', 'Falta la población.'];
+    if (!v('prov')) return ['prov', 'Elige la provincia.'];
+    if (P[Number(cp.slice(0, 2)) - 1] !== v('prov')) return ['cp', 'El código postal ' + cp + ' es de ' + P[Number(cp.slice(0, 2)) - 1] + ', no de ' + v('prov') + '. Revisa los dos.'];
+    return null;
+  }
   function matSend() {
     var err = function (m) { $('mSendErr').textContent = m; $('mSendErr').hidden = !m; };
     if (mat.sel && $('mAdd')) { err('Tienes un artículo sin añadir. Pulsa «Añadir al pedido» o deja la marca en blanco.'); return; }
     if (!mat.how) { err('Elige cómo quieres recibirlo.'); return; }
-    if (mat.how === 'casa' && mat.addr.trim().length < 12) { err('Escribe la dirección completa.'); $('mAddr').focus(); return; }
+    var ship = null, bad = mat.how === 'casa' ? matShipBad() : null; if (bad) { err(bad[1]); $('mS_' + bad[0]).focus(); return; }
+    if (mat.how === 'casa') { ship = {}; MSHIP.forEach(function (f) { ship[f[0]] = (mat.ship[f[0]] || '').trim(); }); }
     err('');
-    var b = { action: 'materialSubmit', how: mat.how, addr: mat.how === 'casa' ? mat.addr.trim() : '', lines: mat.lines.map(function (l) { return { brand: l.brand, item: l.item, name: l.name, ref: l.ref, size: l.size, opts: l.opts, texts: l.texts, qty: l.qty, note: l.note }; }) }, sig = JSON.stringify(b);
+    var b = { action: 'materialSubmit', how: mat.how, ship: ship, lines: mat.lines.map(function (l) { return { brand: l.brand, item: l.item, name: l.name, ref: l.ref, size: l.size, opts: l.opts, texts: l.texts, qty: l.qty, note: l.note }; }) }, sig = matHash(JSON.stringify(b));
     if (!mat.cid || mat.sig !== sig) { mat.cid = uuid(); mat.sig = sig; matSave(); } // mismo pedido reintentado = mismo envío: el servidor no lo duplica
     b.clientId = mat.cid; matPost(b);
   }
@@ -1742,7 +1761,7 @@
     api(b).then(function (r) {
       busy(false); if (!state.team || state.team.t !== tk) return;
       if (!r || !r.ok) { matFail((r && r.error) || 'No se pudo enviar'); return; }
-      mat.sent = { id: r.id, n: b.lines.length, mailed: r.mailed, email: r.email, body: b }; mat.lines = []; mat.cid = ''; mat.sig = ''; matSave(); matRender(); window.scrollTo(0, 0);
+      mat.sent = { id: r.id, n: b.lines.length, mailed: r.mailed, email: r.email, body: b }; mat.lines = []; mat.how = ''; mat.ship = {}; mat.cid = ''; mat.sig = ''; matSave(); matRender(); window.scrollTo(0, 0);
     }).catch(function (e) { busy(false); if (state.team && state.team.t === tk) matFail(e && e.server ? e.message : 'No se pudo conectar. Tu pedido sigue aquí: vuelve a pulsar «Enviar solicitud» cuando tengas cobertura.'); });
   }
   function matFail(m) { if ($('mSendErr')) { $('mSendErr').textContent = m; $('mSendErr').hidden = false; } else toast(m); }

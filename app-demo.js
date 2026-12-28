@@ -97,6 +97,8 @@ window.DEMO_APP = function (K) {
     { n: 'Rollo de film protector de cuadro (5 m)', o: [['Ancho', ['60 mm', '100 mm']]] }
   ] }
 ];
+// Provincias por orden de código postal (01 Álava … 52 Melilla)
+var MATERIAL_PROV = 'Álava,Albacete,Alicante,Almería,Ávila,Badajoz,Illes Balears,Barcelona,Burgos,Cáceres,Cádiz,Castellón,Ciudad Real,Córdoba,A Coruña,Cuenca,Girona,Granada,Guadalajara,Gipuzkoa,Huelva,Huesca,Jaén,León,Lleida,La Rioja,Lugo,Madrid,Málaga,Murcia,Navarra,Ourense,Asturias,Palencia,Las Palmas,Pontevedra,Salamanca,Santa Cruz de Tenerife,Cantabria,Segovia,Sevilla,Soria,Tarragona,Teruel,Toledo,Valencia,Valladolid,Bizkaia,Zamora,Zaragoza,Ceuta,Melilla'.split(',');
   /* CATALOGO-FIN */
   var SCOTT_DEMO = { v: 'demo2', s: [['S', 'M', 'L'], ['UNICA'], ['XS', 'S', 'M', 'L', 'XL'], ['40', '41', '42', '43', '44', '45'], ['70 mm', '80 mm']], a: [ // muestra: el catálogo entero solo lo da el servidor
     ['427252', 'CASCO CADENCE RC MIPS (CE)', [['0002', 'WHITE', 0]], 'SCOTT', 'Cascos'], ['427053', 'CASCO CENTRIC RC MIPS (CE)', [['0002', 'WHITE', 0]], 'SCOTT', 'Cascos'], ['426691', 'GAFAS DE SOL BLADE LS', [['0001', 'BLACK', 1], ['0002', 'WHITE', 1]], 'SCOTT', 'Gafas'],
@@ -144,7 +146,7 @@ window.DEMO_APP = function (K) {
           }
           if (/^material/.test(body.action)) { // v54: pedir material simulado (window.__mockMailFail: el correo del director falla la primera vez)
             if (!meD.rider) return res({ ok: false, error: 'Este apartado es solo para corredores' });
-            if (body.action === 'material') return res({ ok: true, catalog: MATERIAL, other: 'Otro artículo', scott: 'demo2', race: 'Carrera de ejemplo · 21–24 ene', email: 'corredor@ejemplo.es' });
+            if (body.action === 'material') return res({ ok: true, catalog: MATERIAL, other: 'Otro artículo', prov: MATERIAL_PROV, scott: 'demo2', race: 'Carrera de ejemplo · 21–24 ene', email: 'corredor@ejemplo.es' });
             if (body.action === 'materialScott') return res(JSON.parse(JSON.stringify(Object.assign({ ok: true }, SCOTT_DEMO))));
             var mf = window.__mockMailFail; window.__mockMailFail = false; console.log('[demo] pedido de material', body); return res({ ok: true, id: 'M-DEMO-1', mailed: { director: !mf, rider: true }, email: 'corredor@ejemplo.es' });
           }
