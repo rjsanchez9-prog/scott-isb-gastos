@@ -1630,7 +1630,7 @@
   }
   function matBrand(b) { return mat.info.catalog.filter(function (x) { return x.b === b; })[0]; }
   function matNorm(s) { return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
-  function matQty(n) { return n === '' || n == null ? '' : n + (Number(n) === 1 ? ' ud.' : ' uds.'); }
+  function matQty(l) { var n = l.qty, one = Number(n) === 1; return n === '' || n == null ? '' : n + (l.opts && /^Caja/.test(l.opts.Formato) ? (one ? ' caja' : ' cajas') : (one ? ' ud.' : ' uds.')); }
   function matRender() {
     var s = mat.sent, n = mat.lines.length, h = '';
     if (s) {
@@ -1645,7 +1645,7 @@
       + '<label for="mBrand">Marca</label><select id="mBrand"><option value="">Elige la marca…</option>' + mat.info.catalog.map(function (b) { return '<option>' + esc(b.b) + '</option>'; }).join('') + '</select><div id="mItem"></div></div>';
     if (n) {
       h += '<div class="card"><div class="dhead"><b>Tu pedido</b><span>' + n + (n === 1 ? ' artículo' : ' artículos') + '</span></div><ul class="mlist">' + mat.lines.map(function (l, i) {
-        return '<li><span><small class="mbr">' + esc(l.brand) + '</small><b>' + esc(l.title) + '</b>' + (l.info ? '<small>' + esc(l.info) + '</small>' : '') + (l.note ? '<small>Nota: ' + esc(l.note) + '</small>' : '') + '</span><em>' + esc(matQty(l.qty)) + '</em><button type="button" data-del="' + i + '" aria-label="Quitar ' + esc(l.title) + '">' + icon('close', 20) + '</button></li>';
+        return '<li><span><small class="mbr">' + esc(l.brand) + '</small><b>' + esc(l.title) + '</b>' + (l.info ? '<small>' + esc(l.info) + '</small>' : '') + (l.note ? '<small>Nota: ' + esc(l.note) + '</small>' : '') + '</span><em>' + esc(matQty(l)) + '</em><button type="button" data-del="' + i + '" aria-label="Quitar ' + esc(l.title) + '">' + icon('close', 20) + '</button></li>';
       }).join('') + '</ul></div>'
         + '<div class="card"><b>¿Cómo quieres recibirlo?</b><div class="dtiles mhow" role="radiogroup" aria-label="Entrega">' + [['carrera', 'En la próxima carrera', mat.info.race ? 'La siguiente del calendario: ' + mat.info.race : 'Te lo llevamos allí'], ['casa', 'Enviar a casa', 'Rellena los datos de entrega']].map(function (o) {
           return '<button type="button" class="dtile' + (mat.how === o[0] ? ' on' : '') + '" role="radio" aria-checked="' + (mat.how === o[0]) + '" data-how="' + o[0] + '"><b>' + o[1] + '</b><small>' + esc(o[2]) + '</small></button>'; }).join('') + '</div>'
@@ -1846,7 +1846,7 @@
 
   /* ---------- demostración (?mock=1): su código y sus datos están en app-demo.js y solo se descargan entonces ---------- */
   var demo = MOCK ? new Promise(function (ok, mal) {
-    var s = document.createElement('script'); s.src = 'app-demo.js?v=54'; s.onload = function () { ok(window.DEMO_APP({ ai: ai, docTypes: docTypes, done: done, esc: esc, mine: mine, netError: netError, state: state, submit: submit, todayISO: todayISO })); }; s.onerror = function () { mal(new Error('No se pudo abrir la demostración')); }; document.head.appendChild(s);
+    var s = document.createElement('script'); s.src = 'app-demo.js?v=55'; s.onload = function () { ok(window.DEMO_APP({ ai: ai, docTypes: docTypes, done: done, esc: esc, mine: mine, netError: netError, state: state, submit: submit, todayISO: todayISO })); }; s.onerror = function () { mal(new Error('No se pudo abrir la demostración')); }; document.head.appendChild(s);
   }) : null;
 
   /* ---------- arranque ---------- */

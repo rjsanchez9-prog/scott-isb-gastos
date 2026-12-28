@@ -2687,7 +2687,7 @@
 
   /* ---------- demostración (?mock=1): su código y sus datos están en admin-demo.js y solo se descargan entonces ---------- */
   var demo = MOCK ? new Promise(function (ok, mal) {
-    var s = document.createElement('script'); s.src = 'admin-demo.js?v=54'; s.onload = function () { ok(window.DEMO_ADMIN({ $: $, QUARTERS: QUARTERS, dmy: dmy, esc: esc, files: files, fmt: fmt, ibanFmt: ibanFmt, ibanOk: ibanOk, isoAdd: isoAdd, isoOf: isoOf, mailOk: mailOk, mailsOk: mailsOk, nifOk: nifOk, normKey: normKey, r2: r2, review: review, saved: saved, state: state, today: today, v38: v38, v48: v48 })); }; s.onerror = function () { mal(new Error('No se pudo abrir la demostración')); }; document.head.appendChild(s);
+    var s = document.createElement('script'); s.src = 'admin-demo.js?v=55'; s.onload = function () { ok(window.DEMO_ADMIN({ $: $, QUARTERS: QUARTERS, dmy: dmy, esc: esc, files: files, fmt: fmt, ibanFmt: ibanFmt, ibanOk: ibanOk, isoAdd: isoAdd, isoOf: isoOf, mailOk: mailOk, mailsOk: mailsOk, nifOk: nifOk, normKey: normKey, r2: r2, review: review, saved: saved, state: state, today: today, v38: v38, v48: v48 })); }; s.onerror = function () { mal(new Error('No se pudo abrir la demostración')); }; document.head.appendChild(s);
   }) : null;
 
   /* ---------- arranque ---------- */
