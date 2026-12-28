@@ -300,3 +300,13 @@ b.kup{font-weight:400;border:1px solid var(--line);border-radius:5px;padding:0 5
 .todocard{padding:4px 14px}.todo{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0}.todo+.todo{border-top:1px solid var(--line)}.todo span{flex:1 1 auto;min-width:0}.todo b{display:block;font-size:16px;line-height:1.3}.todo small{display:block;color:var(--muted);font-size:14px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.todo .btn{flex:0 0 auto;width:auto;min-height:44px;padding:0 14px;margin:0;font-size:15px}
 .guidelink{text-align:center;margin:6px 0 18px;font-size:14px}.guidelink a{color:var(--brand-dark);display:inline-block;padding:10px}
 .stale{font-size:13px;color:var(--muted);margin:0 0 8px}
+
+/* v54: pedir material */
+.mlist{list-style:none;margin:8px 0 0;padding:0}.mlist li{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}.mlist li:first-child{border-top:0}
+.mlist span{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}.mlist b{display:block;font-size:15px;line-height:1.3}.mlist small{display:block;color:var(--muted);font-size:13px;line-height:1.35;margin-top:2px}.mlist .mbr{color:var(--brand-light);font-weight:700;margin:0}
+.mlist em{flex:none;font-style:normal;font-weight:700;font-size:14px;white-space:nowrap}.mlist button{flex:none;width:44px;height:44px;margin-right:-10px;border:0;background:none;color:var(--muted);display:grid;place-items:center;cursor:pointer}
+.mhow{margin-top:12px}.mhow .dtile{justify-content:flex-start}
+.mqty{display:flex;gap:8px;max-width:220px}.mqty input{text-align:center;font-weight:700}.mqty button{flex:0 0 52px;border-radius:12px;border:1.5px solid var(--brand);background:rgba(79,134,142,.12);color:var(--brand-dark);font:inherit;font-size:24px;font-weight:700;cursor:pointer}
+.mhits{margin-top:8px;border:1px solid var(--line);border-radius:12px;max-height:46vh;overflow:auto}.mhits button{display:block;width:100%;text-align:left;padding:11px 14px;min-height:48px;background:none;border:0;border-top:1px solid var(--line);color:var(--text);font:inherit;cursor:pointer}.mhits button:first-child{border-top:0}
+.mhits b{display:block;font-size:15px;line-height:1.3}.mhits small{color:var(--muted);font-size:13px}
+#mHits .small{margin-top:8px}

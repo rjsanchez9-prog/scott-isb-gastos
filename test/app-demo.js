@@ -10,6 +10,109 @@ window.DEMO_APP = function (K) {
     { id: 'D4', clientId: 'd', reimb: true, date: '2026-11-20', event: 'Mediterranean Epic · 4 feb', concept: 'Peajes/Parking', supplier: '', amount: 9.8, person: 'Persona A', status: 'Liquidado', paidOn: '2026-12-10' },
     { id: 'D5', clientId: 'e', reimb: true, date: '2026-12-02', event: 'Gastos generales (sin evento)', concept: 'Supermercado', supplier: 'Mercadona', amount: 23.4, person: 'Persona A', status: 'Anulado' },
     { id: 'D6', clientId: 'f', reimb: true, date: '2026-12-04', event: 'Mediterranean Epic · 4 feb', concept: 'Diésel', supplier: 'Repsol', amount: 61.3, person: 'Persona A', status: 'Liquidado', paidOn: '2026-12-10' }] : [];
+  /* CATALOGO-INICIO: lo copia gastos-backend/tools/crear-pruebas.py desde el servidor; no editar aquí */
+  var MATERIAL = [
+  { b: 'SCOTT', search: 1, other: 1, otherRef: 1, i: [] },
+  { b: 'SYNCROS', other: 1, otherRef: 1, i: [
+    { n: 'Puños de silicona', ref: '2348050001' },
+    { n: 'Portabidón Coupe Cage 1.0', ref: '4235130135' },
+    { n: 'Portabidón Tailor Cage 1.0 derecho', ref: '2929110135' },
+    { n: 'Portabidón Tailor Cage 1.0 izquierdo', ref: '2929120135' },
+    { n: 'Sillín Tofino V 1.0 Cut Out', ref: '2702060001' },
+    { n: 'Manillar MTB IC-M100-SL1 740 mm', ref: '4274930135', o: [['Potencia', ['70 mm', '80 mm', 'Otra (ponla en la nota)']]] },
+    { n: 'Manillar carretera Creston IC SL Aero Sprint', ref: '4260350135', t: [['Ancho y potencia', 'Ej. 360 mm y 90 mm']] },
+    { n: 'Soporte de ciclocomputador MTB MT-M100-AL2', ref: '4274950001' },
+    { n: 'Soporte de ciclocomputador carretera MT-R100-AL', ref: '4253060001' },
+    { n: 'Soporte de ciclocomputador IC SL Inspir3D', ref: '4235157254', o: [['Talla', ['S', 'L']]] },
+    { n: 'Herramienta tubeless IS MTB', ref: '4270890001' },
+    { n: 'Bomba CO2 Boundary con cartucho de 16 g', ref: '2702380001' },
+    { n: 'Bomba de suelo Vernon 3.0', ref: '2754936549' },
+    { n: 'Bomba de suspensión Boundary 1.0SH', ref: '2883370001' },
+    { n: 'Luz trasera Campbell 20 D IL', ref: '4234320001' },
+    { n: 'Protector de vaina', ref: '4281610001' },
+    { n: 'Mochila Gear 40', ref: '4179967868' },
+    { n: 'Bolsa Bike Transport Premium 2.0', ref: '2645070001' }
+  ] },
+  { b: 'NUTRINOVEX', i: [
+    { n: 'Gel Longovit 360 (30 g de hidratos)', o: [['Sabor', ['Neutro', 'Cola', 'Fresa kiwi', 'Fresa plátano', 'Frutos del bosque', 'Lima limón', 'Mango mandarina', 'Manzana verde con cafeína', 'Sandía']]] },
+    { n: 'Gel Longovit 360 (50 g de hidratos)', o: [['Sabor', ['Neutro', 'Fresa plátano', 'Frutos del bosque', 'Mango mandarina', 'Manzana verde con cafeína']]] },
+    { n: 'Gel Longogel 360 PRO (cafeína 180 mg)', o: [['Sabor', ['Frambuesa', 'Limón menta', 'Plátano']]] },
+    { n: 'Gel Prolance', o: [['Hidratos', ['30 g', '60 g']], ['Sabor', ['Frutos del bosque', 'Manzana verde']]] },
+    { n: 'Glucomin Hydrogel', o: [['Sabor', ['Neutro', 'Cítrico', 'Eucalipto mentol']]] },
+    { n: 'Barrita Glucobar', o: [['Sabor', ['Fresa (magnesio)', 'Kiwi (magnesio)', 'Lima limón (magnesio)', 'Naranja (magnesio)', 'Sandía (magnesio)', 'Blue tropic (cafeína)', 'Cola (cafeína)', 'Manzana (cafeína)', 'Maracuyá mandarina (cafeína)', 'Grosella negra (sodio)', 'Plátano (sodio)']]] },
+    { n: 'Barrita Longobar', o: [['Sabor', ['Plátano', 'Tarta de queso']]] },
+    { n: 'Barrita ProteinBar', o: [['Sabor', ['Black Cookies', 'Nocciola']]] },
+    { n: 'Bebida Longovit 360 Drink', o: [['Formato', ['Bolsa de 1.080 g', 'Monodosis']], ['Sabor', ['Blue tropic', 'Limón menta', 'Mango maracuyá', 'Sandía']]] },
+    { n: 'Bebida Longovit 360 Drink PRO (monodosis)', o: [['Sabor', ['Limón', 'Mandarina']]] },
+    { n: 'Recuperador Suproplex Recovery 3.1', o: [['Formato', ['Bolsa de 1.000 g', 'Monodosis']], ['Sabor', ['Chocolate', 'Fresa', 'Tropical']]] },
+    { n: 'Sales Hidratein en polvo (600 g)', o: [['Sabor', ['Frutos del bosque', 'Lima limón', 'Naranja']]] },
+    { n: 'Sales Hidratein efervescentes', o: [['Sabor', ['Cítrico', 'Frutos del bosque']]] },
+    { n: 'Sales Hidratein en cápsulas', o: [['Formato', ['Bote de 120 cápsulas', 'Duplo']]] },
+    { n: 'Cramp Rescuer', o: [['Sabor', ['Frambuesa limón', 'Hierbabuena regaliz']]] },
+    { n: 'Nitrates + Citrulina (remolacha)' },
+    { n: 'Triple Magnesio', o: [['Formato', ['Vial', 'Bote de 120 cápsulas']]] },
+    { n: 'Magnesio 250 mg (lima limón)' },
+    { n: 'Cafeína + Taurina', o: [['Formato', ['Bote de 120 cápsulas', 'Duplo']]] },
+    { n: 'Aminoglu (90 cápsulas)' },
+    { n: 'Beta Alanina (120 cápsulas)' },
+    { n: 'Creatina 200 Mesh (250 g)' },
+    { n: 'Creatina + Beta Alanina (300 g)' },
+    { n: 'Ferdygen Ferro Flash' },
+    { n: 'Bidón Nutrinovex', o: [['Tamaño', ['550 ml', '750 ml']]] },
+    { n: 'Gorra Trucker Nutrinovex azul' },
+    { n: 'Soft Flask Nutrinovex 500 ml' },
+    { n: 'Soft Cup Nutrinovex 200 ml' },
+    { n: 'Shaker Nutrinovex 250 ml' },
+    { n: 'Toalla Nutrinovex' }
+  ] },
+  { b: 'GALFER', i: [
+    { n: 'Disco Shark (6 tornillos)', o: [['Diámetro', ['160 mm', '180 mm']]] },
+    { n: 'Disco Wave (6 tornillos)', o: [['Diámetro', ['140 mm', '160 mm']]] },
+    { n: 'Pastillas para SRAM Motive (rojas)' },
+    { n: 'Pastillas para SRAM Red (negras)' },
+    { n: 'Pastillas para Shimano Dura-Ace (azules)' }
+  ] },
+  { b: 'CHAOYANG', i: [
+    { n: 'MTB Phantom Dry', o: [['Medida', ['29 x 2.30 (120 TPI)', '29 x 2.40 (próximamente)']]] },
+    { n: 'MTB Phantom Wet', o: [['Medida', ['29 x 2.30 (120 TPI)']]] },
+    { n: 'MTB Phantom Speed', o: [['Medida', ['29 x 2.30 (120 TPI)', '29 x 2.0']]] },
+    { n: 'Gravel GP', o: [['Medida', ['700 x 40', '700 x 45']]] }
+  ] },
+  { b: 'MADEINN', i: [
+    { n: 'Sugerencia', noqty: 1, t: [['Escribe tu sugerencia', 'Cuéntanos qué necesitas o qué mejorarías']] }
+  ] },
+  { b: 'ISB', i: [
+    { n: 'Rodamiento', t: [['Número completo del rodamiento', 'Ej. 6902-2RS']] }
+  ] },
+  { b: 'GREZZY+', other: 1, i: [
+    { n: 'Lubricante de cera Hyperlube Formula', o: [['Tamaño', ['30 ml', '125 ml', '500 ml']]] },
+    { n: 'Lubricante de cera Hyperlube Graphene', o: [['Tamaño', ['30 ml', '125 ml', '500 ml']]] },
+    { n: 'Lubricante de aceite Oil-Power Formula', o: [['Tamaño', ['30 ml', '125 ml', '500 ml']]] },
+    { n: 'Lubricante de aceite Oil-Power Graphene', o: [['Tamaño', ['30 ml', '125 ml', '500 ml']]] },
+    { n: 'Lubricante de suspensión Slider Formula 30 ml' },
+    { n: 'Grasa Advance Pro Calcium 500 ml' },
+    { n: 'Grasa de montaje Lithium White Paste 500 ml' },
+    { n: 'Limpiador Supreme Cleaner 500 ml' },
+    { n: 'Limpiador sin agua Waterless Formula', o: [['Tamaño', ['500 ml', '5 L']]] },
+    { n: 'Limpiador E-Razer Formula', o: [['Tamaño', ['1 L', '5 L']]] },
+    { n: 'Desengrasante Drivetrain Formula', o: [['Tamaño', ['500 ml', '5 L']]] },
+    { n: 'Acabado Hydrofinish Formula 500 ml' },
+    { n: 'Alcohol IPA Pure 99,9 %', o: [['Tamaño', ['500 ml', '2 L', '5 L']]] },
+    { n: 'Esponja Microcell' },
+    { n: 'Bayeta de microfibra doble tacto' },
+    { n: 'Líquido tubeless TSF alta presión', o: [['Tamaño', ['500 ml', '5 L']]] },
+    { n: 'Líquido tubeless TSF baja presión', o: [['Tamaño', ['500 ml', '5 L']]] },
+    { n: 'Fondo de llanta tubeless', o: [['Ancho', ['22 mm', '25 mm', '27 mm', '31 mm', '35 mm']]] },
+    { n: 'Válvula Presta Mousse Black', o: [['Largo', ['44 mm', '60 mm', '80 mm']]] },
+    { n: 'Obuses de válvula Presta (10 uds.)', o: [['Color', ['Normal', 'Negro']]] },
+    { n: 'Protector de cuadro transparente', o: [['Kit', ['10 piezas', '25 piezas (e-bike)']]] },
+    { n: 'Rollo de film protector de cuadro (5 m)', o: [['Ancho', ['60 mm', '100 mm']]] }
+  ] }
+];
+  /* CATALOGO-FIN */
+  var SCOTT_DEMO = { v: 'demo', s: [['S', 'M', 'L'], ['UNICA'], ['XS', 'S', 'M', 'L', 'XL'], ['40', '41', '42', '43', '44', '45']], a: [ // muestra: el catálogo completo solo lo da el servidor
+    ['427053', 'CASCO CENTRIC RC MIPS (CE)', [['0002', 'WHITE', 0]]], ['427252', 'CASCO CADENCE RC MIPS (CE)', [['0002', 'WHITE', 0]]], ['426691', 'GAFAS DE SOL BLADE LS', [['0001', 'BLACK', 1], ['0002', 'WHITE', 1]]],
+    ['419385', 'GUANTE ULTD. SF', [['0001', 'BLACK', 2], ['8359', 'PORTOBELLO BEIGE', 2]]], ['427838', 'ZAPATILLAS MTB RC ULTIMATE', [['0001', 'BLACK', 3], ['0002', 'WHITE', 3]]], ['427837', 'ZAPATILLAS ROAD RC ULTIMATE', [['0002', 'WHITE', 3]]] ] };
   function mockAiPresets() { // respuestas de ejemplo de la lectura (también en window.__mockAiPresets para pruebas)
     var f = todayISO(); if (f > '2026-11-14') f = '2026-11-14';
     var base = function (o) { return { ok: true, remaining: 18, data: Object.assign({ legible: true, tipoDocumento: null, proveedor: null, nifEmisor: null, nifValido: null, numeroDocumento: null, fecha: null, total: null, moneda: 'EUR', iva: [], aNombreDelClub: null, concepto: null, notas: '', dudas: [] }, o) }; };
@@ -42,13 +145,19 @@ window.DEMO_APP = function (K) {
         if (/^team/.test(body.action) || body.teamSession) { // v45: acceso personal simulado (cualquier correo, PIN 123456, código 111111)
           if (window.__mockLost && body.teamSession) return res({ ok: false, sessionError: true, error: 'Tu sesión ha caducado. Vuelve a entrar con tu correo y tu PIN.' });
           if (body.action === 'teamBatch') return Promise.all(body.items.map(function (a) { return mockApi({ action: a, teamSession: body.teamSession }); })).then(function (l) { res({ ok: true, batch: l }); });
-          var meD = { name: 'Persona A', salary: false }; if (/^corredor/i.test(body.email || '') || (state.team && state.team.role === 'corredor')) meD = { name: 'Corredor C', salary: false, role: 'corredor' }; // demo: un correo que empieza por «corredor» entra como corredor
+          var meD = { name: 'Persona A', salary: false }; if (/^corredor/i.test(body.email || '') || (state.team && state.team.role === 'corredor')) meD = { name: 'Corredor C', salary: false, role: 'corredor', rider: true }; else if (/^mixto/i.test(body.email || '') || (state.team && state.team.name === 'Corredor D')) meD = { name: 'Corredor D', salary: false, rider: true }; // «mixto…»: corredor que también apunta gastos // demo: un correo que empieza por «corredor» entra como corredor
           if (body.action === 'teamCodeRequest') return res({ ok: true, message: 'Si ese correo es del equipo, te llegará un código en unos segundos. Caduca en 10 minutos.' });
           if (body.action === 'teamLogout') return res({ ok: true });
           if (body.action === 'teamLogin' && body.pin !== '123456') return res({ ok: false, error: 'Correo o PIN incorrectos. (modo demo: 123456)' });
           if (body.action === 'teamSetPin' && body.code !== '111111') return res({ ok: false, error: 'Código incorrecto. Te quedan 4 intentos. (modo demo: 111111)' });
           if (body.action === 'teamLogin' || body.action === 'teamSetPin' || body.action === 'teamMe') {
             return mockApi({ action: 'login', password: 'demo' }).then(function (r) { r.config.events = r.config.events.filter(function (e) { return e.id !== 'proy'; }); res({ ok: true, session: body.action === 'teamMe' ? undefined : 'd'.repeat(96), config: r.config, me: meD }); });
+          }
+          if (/^material/.test(body.action)) { // v54: pedir material simulado (window.__mockMailFail: el correo del director falla la primera vez)
+            if (!meD.rider) return res({ ok: false, error: 'Este apartado es solo para corredores' });
+            if (body.action === 'material') return res({ ok: true, catalog: MATERIAL, other: 'Otro artículo', scott: 'demo', race: 'Carrera de ejemplo · 21–24 ene', email: 'corredor@ejemplo.es' });
+            if (body.action === 'materialScott') return res(JSON.parse(JSON.stringify(Object.assign({ ok: true }, SCOTT_DEMO))));
+            var mf = window.__mockMailFail; window.__mockMailFail = false; console.log('[demo] pedido de material', body); return res({ ok: true, id: 'M-DEMO-1', mailed: { director: !mf, rider: true }, email: 'corredor@ejemplo.es' });
           }
           if (/^doc/.test(body.action)) { // v46: documentación simulada
             var md = window.__mockDocs = window.__mockDocs || { items: [

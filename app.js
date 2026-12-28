@@ -23,11 +23,11 @@
     f.className = ''; f.style.width = pc + '%'; t.textContent = 'Subiendo ' + fmtBytes(total) + ' · ' + pc + ' %';
   }
   function show(view) {
-    ['loginView', 'formView', 'doneView', 'mineView', 'docsView'].forEach(function (v) { $(v).hidden = v !== view; });
+    ['loginView', 'formView', 'doneView', 'mineView', 'matView', 'docsView'].forEach(function (v) { $(v).hidden = v !== view; });
     $('logout').hidden = view === 'loginView'; $('tabs').hidden = view === 'loginView'; $('guideLink').hidden = view !== 'loginView' && view !== 'docsView' && view !== 'mineView';
     if (view === 'loginView') { $('queueChip').hidden = true; $('queueBanner').hidden = true; state.qOpen = false; }
-    $('tabUpload').classList.toggle('active', view !== 'mineView' && view !== 'docsView'); $('tabMine').classList.toggle('active', view === 'mineView'); $('tabDocs').classList.toggle('active', view === 'docsView');
-    var rider = !!(state.team && state.team.role === 'corredor'); $('tabDocs').hidden = !state.team; $('tabUpload').hidden = rider; $('tabMine').hidden = rider;
+    $('tabUpload').classList.toggle('active', view !== 'mineView' && view !== 'docsView' && view !== 'matView'); $('tabMat').classList.toggle('active', view === 'matView'); $('tabMine').classList.toggle('active', view === 'mineView'); $('tabDocs').classList.toggle('active', view === 'docsView');
+    var rider = !!(state.team && state.team.role === 'corredor'); $('tabDocs').hidden = !state.team; $('tabMat').hidden = !(state.team && state.team.rider); $('tabUpload').hidden = rider; $('tabMine').hidden = rider;
     window.scrollTo(0, 0);
   }
   function todayISO() { return new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
@@ -66,7 +66,7 @@
   }
   function clearSession() { // borra credenciales y preferencias de la persona; la cola de gastos pendientes se conserva
     state.mpin = ''; state.pins = {}; state.team = null;
-    try { ['gx.pw', 'gx.ts', 'gx.payer', 'gx.cfg', 'gx.pins', 'gx.mpin', 'gx.person', 'gx.events', cacheKey('gx.docs'), cacheKey('gx.mine')].forEach(function (k) { localStorage.removeItem(k); sessionStorage.removeItem(k); }); } catch (e) {}
+    try { ['gx.pw', 'gx.ts', 'gx.payer', 'gx.cfg', 'gx.pins', 'gx.mpin', 'gx.person', 'gx.events', cacheKey('gx.docs'), cacheKey('gx.mine'), cacheKey('gx.mat'), cacheKey('gx.matd')].forEach(function (k) { localStorage.removeItem(k); sessionStorage.removeItem(k); }); } catch (e) {}
   }
   // v52: última respuesta de «Documentos» y «Mis gastos» de la persona que ha entrado; se enseña al momento y el servidor la renueva por detrás. Se borra al salir.
   function cacheKey(k) { return k + (MOCK ? '.demo' : CFG.env ? '.' + CFG.env : ''); }
@@ -183,7 +183,7 @@
     return apiRaw(body, onProgress).then(function (r) { if (r && r.sessionError && state.team && state.team.t === tk) teamLost(r.error); return r; }); // una respuesta tardía de otra sesión no echa a quien está dentro
   }
   /* v53: lo que se lee al abrir (listas, documentos y gastos) viaja en una sola petición; dos lecturas iguales a la vez son una; y si se guarda algo mientras una lectura viaja, se vuelve a pedir. */
-  var LEE = { teamMe: 1, docsMine: 1, mine: 1 }, cola = [], vuelo = {}, cambios = 0, sinLote = false;
+  var LEE = { teamMe: 1, docsMine: 1, mine: 1, material: 1 }, cola = [], vuelo = {}, cambios = 0, sinLote = false;
   function cambio() { cambios++; vuelo = {}; }
   function leer(a, vez) {
     var tk = state.team.t, clave = tk + a; if (vuelo[clave]) return vuelo[clave];
@@ -251,7 +251,7 @@
   function startSession(pw, cfg, offline) {
     state.password = pw; state.config = cfg; state.offline = !!offline; state.pinWarned = false; state.pwWarned = false; loadPins();
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {} // evita que el móvil borre la cola de pendientes
-    if (state.team && state.team.role === 'corredor') { show('docsView'); openDocs(); return; } // los corredores solo tienen «Mis documentos»
+    if (state.team && state.team.role === 'corredor') { show('docsView'); openDocs(); return; } // los corredores sin gastos entran en «Documentos»; también tienen «Material»
     initForm(); show('formView'); draftRestore(); renderQueue(); flushQueue(); if (state.team) docsBadge();
   }
   function doLogin(pw, remember, silent) {
@@ -273,7 +273,7 @@
   /** Cierra la sesión en este móvil. Primero las credenciales y lo guardado; la limpieza de pantalla va después y nunca puede impedirlo. keep: el gasto a medias se queda en el borrador (sesión caducada). */
   function leave(keep) {
     try { if (keep) draftSave(); else draftClear(true); } catch (e) {}
-    draft.on = false; clearSession(); state.password = ''; state.docs = null; mine.res = null; mine.seq = (mine.seq || 0) + 1; cambio(); sinLote = false; if ($('todoCard')) { $('todoCard').hidden = true; $('todoCard').innerHTML = ''; } $('queueBanner').hidden = true;
+    draft.on = false; clearSession(); state.password = ''; state.docs = null; matReset(); $('matBody').innerHTML = ''; mine.res = null; mine.seq = (mine.seq || 0) + 1; cambio(); sinLote = false; if ($('todoCard')) { $('todoCard').hidden = true; $('todoCard').innerHTML = ''; } $('queueBanner').hidden = true;
     try { formWipe(); } catch (e) {}
     show('loginView');
   }
@@ -286,7 +286,7 @@
   function readTs() { var o = null; try { o = JSON.parse(lsGet('gx.ts') || ssGet('gx.ts') || 'null'); } catch (e) {} return (o && o.t && o.exp > Date.now()) ? o : null; }
   function payerOf(person) { if (!state.team) return ''; if (person === state.team.name) return 'yo'; var c = (state.config && state.config.persons) || []; var p = c.filter(function (x) { return x.name === person; })[0]; return p && p.supplier ? 'proveedor' : 'tarjeta'; }
   function startTeam(res, remember) {
-    var exp = Date.now() + (remember ? 30 : 0.5) * 86400000, o = { t: res.session || state.team.t, name: res.me.name, role: res.me.role || 'staff', salary: !!res.me.salary, exp: (state.team && !res.session) ? state.team.exp : exp };
+    var exp = Date.now() + (remember ? 30 : 0.5) * 86400000, o = { t: res.session || state.team.t, name: res.me.name, role: res.me.role || 'staff', rider: !!res.me.rider, salary: !!res.me.salary, exp: (state.team && !res.session) ? state.team.exp : exp };
     state.team = o; try { (remember || lsGet('gx.ts') ? localStorage : sessionStorage).setItem('gx.ts', JSON.stringify(o)); } catch (e) {}
     if (res.config) lsSet('gx.cfg', JSON.stringify(res.config));
     startSession('', res.config || JSON.parse(lsGet('gx.cfg') || 'null'), !res.config);
@@ -296,7 +296,7 @@
     api({ action: 'teamMe' }).then(function (r) {
       if (!state.team || state.team.t !== token || !r || !r.ok) return; // un fallo pasajero del servidor no echa a nadie
       var o = state.team, role = r.me.role || 'staff', changed = o.name !== r.me.name || o.role !== role, cfgNew = r.config && JSON.stringify(r.config) !== JSON.stringify(state.config);
-      o.name = r.me.name; o.role = role; o.salary = !!r.me.salary;
+      o.name = r.me.name; o.role = role; o.rider = !!r.me.rider; o.salary = !!r.me.salary; $('tabMat').hidden = !o.rider; if (!o.rider && !$('matView').hidden) changed = true;
       try { (lsGet('gx.ts') ? localStorage : sessionStorage).setItem('gx.ts', JSON.stringify(o)); } catch (e) {}
       if (r.config) lsSet('gx.cfg', JSON.stringify(r.config));
       if (changed) startSession('', r.config || state.config, false);
@@ -1602,6 +1602,149 @@
     }).catch(function () { busy(false); toast('No se pudo conectar'); });
   }
 
+  /* ---------- v54: pedir material (solo corredores; el catálogo lo da el servidor) ---------- */
+  var mat = { info: null, scott: null, lines: [], how: '', addr: '', cid: '', sig: '', sel: null, seq: 0, sent: null, by: '' };
+  function matReset() { mat = { info: null, scott: null, lines: [], how: '', addr: '', cid: '', sig: '', sel: null, seq: mat.seq + 1, sent: null, by: '' }; }
+  function matSave() { if (!state.team) return; lsSet(cacheKey('gx.matd'), JSON.stringify({ by: state.team.name, lines: mat.lines, how: mat.how, addr: mat.addr, cid: mat.cid, sig: mat.sig })); }
+  function matLoad() { // lo que quedó a medias en este móvil
+    if (mat.by === state.team.name) return;
+    matReset(); mat.by = state.team.name;
+    try { var d = JSON.parse(lsGet(cacheKey('gx.matd')) || 'null'); if (d && d.by === mat.by) { mat.lines = Array.isArray(d.lines) ? d.lines : []; mat.how = d.how || ''; mat.addr = d.addr || ''; mat.cid = d.cid || ''; mat.sig = d.sig || ''; } } catch (e) {}
+  }
+  function openMat() {
+    show('matView'); matLoad();
+    var old = mat.info || cacheGet('gx.mat'), tk = state.team.t, b = $('matBody');
+    if (old) { mat.info = old; matRender(); } else b.innerHTML = '<div class="card empty">Cargando el catálogo…</div>';
+    api({ action: 'material' }).then(function (r) {
+      if (!state.team || state.team.t !== tk) return;
+      if (!r || !r.ok) { if (!old) b.innerHTML = '<div class="card empty">' + esc((r && r.error) || 'No se pudo cargar') + '</div>'; return; }
+      var same = old && JSON.stringify(old) === JSON.stringify(r); mat.info = r; cacheSet('gx.mat', r); if (!same && !(old && mat.sel && mat.sel.brand)) matRender(); // con un artículo a medio elegir no se toca la pantalla
+    }).catch(function () { if (!old && state.team && state.team.t === tk) b.innerHTML = '<div class="card empty">No se pudo conectar. Revisa la cobertura y vuelve a entrar en la pestaña.</div>'; });
+  }
+  function matScott() { // catálogo de Scott: se descarga una vez y se queda en el móvil hasta que cambie
+    if (mat.scott) return Promise.resolve(mat.scott);
+    var v = mat.info.scott; try { var o = JSON.parse(lsGet(cacheKey('gx.matsc')) || 'null'); if (o && o.v === v && o.a) { mat.scott = o; return Promise.resolve(o); } } catch (e) {}
+    return api({ action: 'materialScott' }).then(function (r) { if (!r || !r.ok) { var e = new Error((r && r.error) || 'No se pudo cargar el catálogo de Scott'); e.server = true; throw e; } mat.scott = r; lsSet(cacheKey('gx.matsc'), JSON.stringify(r)); return r; });
+  }
+  function matBrand(b) { return mat.info.catalog.filter(function (x) { return x.b === b; })[0]; }
+  function matNorm(s) { return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+  function matQty(n) { return n === '' || n == null ? '' : n + (Number(n) === 1 ? ' ud.' : ' uds.'); }
+  function matRender() {
+    var s = mat.sent, n = mat.lines.length, h = '';
+    if (s) {
+      h = '<div class="card center"><div class="ok" aria-hidden="true">' + icon('check', 40) + '</div><h1>Solicitud enviada</h1><p class="muted">Pedido ' + esc(s.id) + ', con ' + s.n + (s.n === 1 ? ' artículo.' : ' artículos.') + '</p>'
+        + (s.mailed.director && s.mailed.rider ? '<p class="note">Te hemos mandado una copia a ' + esc(s.email) + ' y otra a José María.</p>' : '<p class="warn">El pedido está guardado, pero ' + (s.mailed.director ? 'tu copia no ha salido por correo.' : 'el correo a José María no ha salido.') + '</p><button type="button" class="btn" id="mRetry">Reintentar el correo</button>')
+        + '<button type="button" class="btn primary" id="mAgain">Hacer otro pedido</button></div>';
+      $('matBody').innerHTML = h; $('mAgain').onclick = function () { mat.sent = null; matRender(); window.scrollTo(0, 0); };
+      if ($('mRetry')) $('mRetry').onclick = function () { matPost(s.body); };
+      return;
+    }
+    h = '<div class="card"><h1>Pedir material</h1><p class="muted small">Añade uno a uno los artículos que necesites, de las marcas que quieras, y envíalo todo junto.</p>'
+      + '<label for="mBrand">Marca</label><select id="mBrand"><option value="">Elige la marca…</option>' + mat.info.catalog.map(function (b) { return '<option>' + esc(b.b) + '</option>'; }).join('') + '</select><div id="mItem"></div></div>';
+    if (n) {
+      h += '<div class="card"><div class="dhead"><b>Tu pedido</b><span>' + n + (n === 1 ? ' artículo' : ' artículos') + '</span></div><ul class="mlist">' + mat.lines.map(function (l, i) {
+        return '<li><span><small class="mbr">' + esc(l.brand) + '</small><b>' + esc(l.title) + '</b>' + (l.info ? '<small>' + esc(l.info) + '</small>' : '') + (l.note ? '<small>Nota: ' + esc(l.note) + '</small>' : '') + '</span><em>' + esc(matQty(l.qty)) + '</em><button type="button" data-del="' + i + '" aria-label="Quitar ' + esc(l.title) + '">' + icon('close', 20) + '</button></li>';
+      }).join('') + '</ul></div>'
+        + '<div class="card"><b>¿Cómo quieres recibirlo?</b><div class="dtiles mhow" role="radiogroup" aria-label="Entrega">' + [['carrera', 'En la próxima carrera', mat.info.race ? 'La siguiente del calendario: ' + mat.info.race : 'Te lo llevamos allí'], ['casa', 'Enviar a casa', 'Te pedimos la dirección']].map(function (o) {
+          return '<button type="button" class="dtile' + (mat.how === o[0] ? ' on' : '') + '" role="radio" aria-checked="' + (mat.how === o[0]) + '" data-how="' + o[0] + '"><b>' + o[1] + '</b><small>' + esc(o[2]) + '</small></button>'; }).join('') + '</div>'
+        + '<div id="mAddrBox"' + (mat.how === 'casa' ? '' : ' hidden') + '><label for="mAddr">Dirección de envío</label><textarea id="mAddr" rows="3" maxlength="250" autocomplete="street-address" placeholder="Calle y número, código postal, localidad y teléfono">' + esc(mat.addr) + '</textarea></div>'
+        + '<p id="mSendErr" class="error" role="alert" hidden></p><button type="button" class="btn primary big" id="mSend" style="margin-top:16px">Enviar solicitud</button></div>';
+    }
+    $('matBody').innerHTML = h; mat.sel = null;
+    $('mBrand').onchange = function () { matPick(this.value); };
+    if (!n) return;
+    Array.prototype.forEach.call($('matBody').querySelectorAll('[data-del]'), function (b) { b.onclick = function () { mat.lines.splice(Number(b.dataset.del), 1); matSave(); matRender(); }; });
+    Array.prototype.forEach.call($('matBody').querySelectorAll('[data-how]'), function (b) { b.onclick = function () {
+      mat.how = b.dataset.how; matSave(); $('mAddrBox').hidden = mat.how !== 'casa'; $('mSendErr').hidden = true;
+      Array.prototype.forEach.call($('matBody').querySelectorAll('[data-how]'), function (x) { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
+    }; });
+    $('mAddr').oninput = function () { mat.addr = this.value; matSave(); };
+    $('mSend').onclick = matSend;
+  }
+  /* Elegir artículo: lista (o buscador en Scott) y, debajo, solo lo que ese artículo necesita */
+  function matPick(brand) {
+    var box = $('mItem'), br = brand && matBrand(brand); mat.sel = brand ? { brand: brand } : null; if (!br) { box.innerHTML = ''; return; }
+    if (br.search) {
+      box.innerHTML = '<label for="mFind">Busca el artículo</label><input id="mFind" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Nombre o referencia" disabled><div id="mHits"><p class="muted small">Cargando el catálogo de Scott…</p></div><div id="mForm"></div>';
+      matScott().then(function () { if (!$('mFind') || !mat.sel || mat.sel.brand !== brand) return; $('mFind').disabled = false; $('mFind').oninput = matHits; matHits(); }).catch(function (e) { if ($('mHits')) $('mHits').innerHTML = '<p class="warn">' + esc(e && e.server ? e.message : 'No se pudo conectar. Vuelve a elegir la marca.') + '</p>'; });
+      return;
+    }
+    if (br.i.length === 1 && !br.other) { box.innerHTML = '<div id="mForm"></div>'; matForm(br.i[0]); return; }
+    box.innerHTML = '<label for="mArt">Artículo</label><select id="mArt"><option value="">Elige el artículo…</option>' + br.i.map(function (x, i) { return '<option value="' + i + '">' + esc(x.n) + '</option>'; }).join('') + (br.other ? '<option value="o">' + esc(mat.info.other) + ' (escríbelo)</option>' : '') + '</select><div id="mForm"></div>';
+    $('mArt').onchange = function () { if (this.value === '') { $('mForm').innerHTML = ''; mat.sel = { brand: brand }; } else if (this.value === 'o') matForm(null); else matForm(br.i[Number(this.value)]); };
+  }
+  function matHits() {
+    var q = matNorm($('mFind').value).trim(), box = $('mHits'), w = q.split(/\s+/).filter(Boolean), more = '<button type="button" class="linkbtn" id="mNo">No lo encuentro: escribirlo a mano</button>'; $('mForm').innerHTML = '';
+    if (q.length < 2) box.innerHTML = '<p class="muted small">Por ejemplo «casco centric», «guante ultd» o la referencia. Está el catálogo completo.</p>';
+    else {
+      var all = mat.scott.a.filter(function (a) { if (!a.k) a.k = matNorm(a[1]) + ' ' + a[2].map(function (c) { return a[0] + c[0]; }).join(' '); return w.every(function (x) { return a.k.indexOf(x) >= 0; }); });
+      box.innerHTML = all.length ? '<div class="mhits">' + all.slice(0, 30).map(function (a) { return '<button type="button" data-c="' + a[0] + '"><b>' + esc(a[1]) + '</b><small>Ref. ' + a[0] + (a[2].length > 1 ? ', ' + a[2].length + ' colores' : '') + '</small></button>'; }).join('') + '</div>' + (all.length > 30 ? '<p class="muted small">Hay ' + all.length + ' resultados. Escribe algo más para afinar.</p>' : '') : '<p class="muted small">No hay ningún artículo con ese nombre o referencia.</p>';
+    }
+    box.insertAdjacentHTML('beforeend', more); $('mNo').onclick = function () { box.innerHTML = ''; matForm(null); };
+    Array.prototype.forEach.call(box.querySelectorAll('[data-c]'), function (b) { b.onclick = function () { var a = mat.scott.a.filter(function (x) { return x[0] === b.dataset.c; })[0]; $('mFind').value = a[1]; box.innerHTML = ''; matForm(null, a); }; });
+  }
+  function matSelect(id, label, vals) { return '<label for="' + id + '">' + esc(label) + '</label><select id="' + id + '">' + (vals.length > 1 ? '<option value="">Elige…</option>' : '') + vals.map(function (v) { return '<option value="' + esc(v[0]) + '">' + esc(v[1]) + '</option>'; }).join('') + '</select>'; }
+  /** it: artículo de la lista · sc: artículo de Scott · ninguno: escrito a mano */
+  function matForm(it, sc) {
+    var br = matBrand(mat.sel.brand), f = $('mForm'), h = '', free = !it && !sc; mat.sel = { brand: br.b, it: it, sc: sc };
+    if (free) h = '<label for="mName">Artículo, con talla y color</label><input id="mName" type="text" maxlength="100" autocomplete="off"><label for="mRef">Referencia' + (br.otherRef ? '' : ' (si la sabes)') + '</label><input id="mRef" type="text" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false">';
+    if (sc) h = '<p class="note" id="mRefTxt"></p>' + matSelect('mCol', 'Color', sc[2].map(function (c) { return [c[0], c[1] + ' (' + sc[0] + c[0] + ')']; })) + '<div id="mSizeBox"></div>';
+    if (it) h = (it.ref ? '<p class="note">Referencia ' + esc(it.ref) + '</p>' : '') + (it.o || []).map(function (o, i) { return matSelect('mO' + i, o[0], o[1].map(function (v) { return [v, v]; })); }).join('')
+      + (it.t || []).map(function (t, i) { return '<label for="mT' + i + '">' + esc(t[0]) + '</label>' + (it.noqty ? '<textarea id="mT' + i + '" rows="3" maxlength="300" placeholder="' + esc(t[1]) + '"></textarea>' : '<input id="mT' + i + '" type="text" maxlength="100" autocomplete="off" placeholder="' + esc(t[1]) + '">'); }).join('');
+    if (!(it && it.noqty)) h += '<label for="mQty">Cantidad</label><div class="mqty"><button type="button" id="mLess" aria-label="Quitar una unidad">−</button><input id="mQty" type="text" inputmode="numeric" maxlength="3" value="1"><button type="button" id="mPlus" aria-label="Añadir una unidad">+</button></div><label for="mNote">Nota (opcional)</label><input id="mNote" type="text" maxlength="200" autocomplete="off">';
+    f.innerHTML = h + '<p id="mErr" class="error" role="alert" hidden></p><button type="button" class="btn primary" id="mAdd">Añadir al pedido</button>';
+    if ($('mQty')) { var step = function (d) { $('mQty').value = Math.max(1, Math.min(200, (parseInt($('mQty').value, 10) || 0) + d)); }; $('mLess').onclick = function () { step(-1); }; $('mPlus').onclick = function () { step(1); }; }
+    if (sc) {
+      var color = function () {
+        var c = sc[2].filter(function (x) { return x[0] === $('mCol').value; })[0], many = sc[2].length > 1, ts = c ? mat.scott.s[c[2]] || [] : [];
+        $('mCol').hidden = !many; f.querySelector('label[for=mCol]').hidden = !many; $('mRefTxt').textContent = (c || !many) ? 'Referencia ' + sc[0] + (c ? c[0] : '') : 'Referencia ' + sc[0] + ': elige color para completarla';
+        $('mSizeBox').innerHTML = ts.length ? matSelect('mSize', 'Talla', ts.map(function (t) { return [t, t]; })) : ''; if (ts.length === 1 && ts[0] === 'UNICA') $('mSizeBox').hidden = true; else $('mSizeBox').hidden = false;
+      };
+      $('mCol').onchange = color; color();
+    }
+    $('mAdd').onclick = matAdd;
+  }
+  function matAdd() {
+    var s = mat.sel, it = s.it, sc = s.sc, l = { brand: s.brand }, info = [], bad = '', v = function (id) { return $(id) ? $(id).value.trim() : ''; }, miss = function (m, id) { if (!bad) { bad = m; if ($(id)) $(id).focus(); } };
+    if (sc) {
+      var c = sc[2].filter(function (x) { return x[0] === $('mCol').value; })[0]; if (!c) miss('Elige el color.', 'mCol');
+      if (c) { l.ref = sc[0] + c[0]; info.push('Ref. ' + l.ref); if (c[0]) info.push(c[1]); if ($('mSize')) { l.size = v('mSize'); if (!l.size) miss('Elige la talla.', 'mSize'); else if (l.size !== 'UNICA') info.push('Talla ' + l.size); } }
+      l.title = sc[1];
+    } else if (it) {
+      l.item = it.n; l.title = it.n; l.opts = {}; l.texts = {}; if (it.ref) info.push('Ref. ' + it.ref);
+      (it.o || []).forEach(function (o, i) { var x = v('mO' + i); if (!x) miss('Elige: ' + o[0].toLowerCase() + '.', 'mO' + i); l.opts[o[0]] = x; info.push(o[0] + ' ' + x); });
+      (it.t || []).forEach(function (t, i) { var x = v('mT' + i); if (x.length < 3) miss('Falta rellenar «' + t[0] + '».', 'mT' + i); l.texts[t[0]] = x; info.push(x); });
+    } else {
+      l.item = mat.info.other; l.name = l.title = v('mName'); l.ref = v('mRef');
+      if (l.name.length < 3) miss('Escribe el artículo.', 'mName');
+      if (matBrand(s.brand).otherRef && l.ref.replace(/\W/g, '').length < 5) miss('Escribe la referencia del artículo.', 'mRef');
+      if (l.ref) info.push('Ref. ' + l.ref);
+    }
+    if (it && it.noqty) l.qty = ''; else { l.qty = /^\d+$/.test(v('mQty')) ? Number(v('mQty')) : 0; if (l.qty < 1 || l.qty > 200) miss('Revisa la cantidad.', 'mQty'); l.note = v('mNote'); }
+    if (!bad && mat.lines.length >= 30) bad = 'Has llegado a 30 artículos. Envía este pedido y haz otro.';
+    $('mErr').textContent = bad; $('mErr').hidden = !bad; if (bad) return;
+    l.info = info.join(', '); mat.lines.push(l); matSave(); matRender(); window.scrollTo(0, 0); toast('Añadido: ' + l.title);
+  }
+  function matSend() {
+    var err = function (m) { $('mSendErr').textContent = m; $('mSendErr').hidden = !m; };
+    if (mat.sel && $('mAdd')) { err('Tienes un artículo sin añadir. Pulsa «Añadir al pedido» o deja la marca en blanco.'); return; }
+    if (!mat.how) { err('Elige cómo quieres recibirlo.'); return; }
+    if (mat.how === 'casa' && mat.addr.trim().length < 12) { err('Escribe la dirección completa.'); $('mAddr').focus(); return; }
+    err('');
+    var b = { action: 'materialSubmit', how: mat.how, addr: mat.how === 'casa' ? mat.addr.trim() : '', lines: mat.lines.map(function (l) { return { brand: l.brand, item: l.item, name: l.name, ref: l.ref, size: l.size, opts: l.opts, texts: l.texts, qty: l.qty, note: l.note }; }) }, sig = JSON.stringify(b);
+    if (!mat.cid || mat.sig !== sig) { mat.cid = uuid(); mat.sig = sig; matSave(); } // mismo pedido reintentado = mismo envío: el servidor no lo duplica
+    b.clientId = mat.cid; matPost(b);
+  }
+  function matPost(b) {
+    var tk = state.team.t; busy(true, 'Enviando la solicitud…');
+    api(b).then(function (r) {
+      busy(false); if (!state.team || state.team.t !== tk) return;
+      if (!r || !r.ok) { matFail((r && r.error) || 'No se pudo enviar'); return; }
+      mat.sent = { id: r.id, n: b.lines.length, mailed: r.mailed, email: r.email, body: b }; mat.lines = []; mat.cid = ''; mat.sig = ''; matSave(); matRender(); window.scrollTo(0, 0);
+    }).catch(function (e) { busy(false); if (state.team && state.team.t === tk) matFail(e && e.server ? e.message : 'No se pudo conectar. Tu pedido sigue aquí: vuelve a pulsar «Enviar solicitud» cuando tengas cobertura.'); });
+  }
+  function matFail(m) { if ($('mSendErr')) { $('mSendErr').textContent = m; $('mSendErr').hidden = false; } else toast(m); }
+
   /* ---------- eventos ---------- */
   $('loginBtn').addEventListener('click', function () { var pw = $('password').value.trim(); if (!pw) { $('loginError').textContent = 'Escribe la clave'; $('loginError').hidden = false; return; } $('loginError').hidden = true; doLogin(pw, $('remember').checked, false); });
   $('password').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('loginBtn').click(); });
@@ -1613,6 +1756,7 @@
     if (!state.sent) show('formView'); else if ($('fixSendBtn') && !$('fixSendBtn').hidden) show('doneView'); else resetForAnother();
   });
   $('tabMine').addEventListener('click', openMine);
+  $('tabMat').addEventListener('click', openMat);
   $('tabDocs').addEventListener('click', function () { show('docsView'); openDocs(); });
   $('minePerson').addEventListener('change', onMinePersonChange);
   $('mineBtn').addEventListener('click', function () { loadMine(); });
@@ -1662,7 +1806,7 @@
 
   /* ---------- versión nueva de la app (service worker) ---------- */
   function formDirty() { // formulario a medias: hay algo escrito o adjuntado
-    return !!(state.files.length || $('amount').value.trim() || $('date').value || $('concept').value || $('ivaRate').value || $('docType').value || $('supplier').value.trim() || $('docNumber').value.trim() || $('notes').value.trim());
+    return !!(!$('matView').hidden || state.files.length || $('amount').value.trim() || $('date').value || $('concept').value || $('ivaRate').value || $('docType').value || $('supplier').value.trim() || $('docNumber').value.trim() || $('notes').value.trim());
   }
   function swUpdateReady() { // si no hay nada a medias se recarga sola; si hay un envío en curso o un formulario empezado, el aviso se queda hasta que la persona pulse
     if (state.updateShown) return; state.updateShown = true;
@@ -1681,12 +1825,12 @@
 
   /* ---------- demostración (?mock=1): su código y sus datos están en app-demo.js y solo se descargan entonces ---------- */
   var demo = MOCK ? new Promise(function (ok, mal) {
-    var s = document.createElement('script'); s.src = 'app-demo.js?v=53'; s.onload = function () { ok(window.DEMO_APP({ ai: ai, docTypes: docTypes, done: done, esc: esc, mine: mine, netError: netError, state: state, submit: submit, todayISO: todayISO })); }; s.onerror = function () { mal(new Error('No se pudo abrir la demostración')); }; document.head.appendChild(s);
+    var s = document.createElement('script'); s.src = 'app-demo.js?v=54'; s.onload = function () { ok(window.DEMO_APP({ ai: ai, docTypes: docTypes, done: done, esc: esc, mine: mine, netError: netError, state: state, submit: submit, todayISO: todayISO })); }; s.onerror = function () { mal(new Error('No se pudo abrir la demostración')); }; document.head.appendChild(s);
   }) : null;
 
   /* ---------- arranque ---------- */
   var pw = savedPassword(), ts = readTs();
-  if (!ts) try { ['gx.ts', cacheKey('gx.docs'), cacheKey('gx.mine')].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {} // sesión caducada: fuera también lo que se guardó con ella
+  if (!ts) try { ['gx.ts', cacheKey('gx.docs'), cacheKey('gx.mine'), cacheKey('gx.mat'), cacheKey('gx.matd')].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {} // sesión caducada: fuera también lo que se guardó con ella
   draftPurge();
   show('loginView'); $('teamEmail').value = lsGet('gx.email') || '';
   if (MOCK) { demo.then(function (d) { d.mockAiPresets(); }).catch(function () {}); if (/[?&]offline=1/.test(location.search)) window.__mockOffline = true; } // &offline=1: el servidor simulado falla por red (para probar la cola)
