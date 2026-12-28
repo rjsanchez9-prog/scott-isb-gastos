@@ -12,26 +12,14 @@ window.DEMO_APP = function (K) {
     { id: 'D6', clientId: 'f', reimb: true, date: '2026-12-04', event: 'Mediterranean Epic · 4 feb', concept: 'Diésel', supplier: 'Repsol', amount: 61.3, person: 'Persona A', status: 'Liquidado', paidOn: '2026-12-10' }] : [];
   /* CATALOGO-INICIO: lo copia gastos-backend/tools/crear-pruebas.py desde el servidor; no editar aquí */
   var MATERIAL = [
-  { b: 'SCOTT', search: 1, other: 1, otherRef: 1, i: [] },
-  { b: 'SYNCROS', other: 1, otherRef: 1, i: [
-    { n: 'Puños de silicona', ref: '2348050001' },
-    { n: 'Portabidón Coupe Cage 1.0', ref: '4235130135' },
-    { n: 'Portabidón Tailor Cage 1.0 derecho', ref: '2929110135' },
-    { n: 'Portabidón Tailor Cage 1.0 izquierdo', ref: '2929120135' },
-    { n: 'Sillín Tofino V 1.0 Cut Out', ref: '2702060001' },
-    { n: 'Manillar MTB IC-M100-SL1 740 mm', ref: '4274930135', o: [['Potencia', ['70 mm', '80 mm', 'Otra (ponla en la nota)']]] },
-    { n: 'Manillar carretera Creston IC SL Aero Sprint', ref: '4260350135', t: [['Ancho y potencia', 'Ej. 360 mm y 90 mm']] },
-    { n: 'Soporte de ciclocomputador MTB MT-M100-AL2', ref: '4274950001' },
-    { n: 'Soporte de ciclocomputador carretera MT-R100-AL', ref: '4253060001' },
-    { n: 'Soporte de ciclocomputador IC SL Inspir3D', ref: '4235157254', o: [['Talla', ['S', 'L']]] },
-    { n: 'Herramienta tubeless IS MTB', ref: '4270890001' },
-    { n: 'Bomba CO2 Boundary con cartucho de 16 g', ref: '2702380001' },
-    { n: 'Bomba de suelo Vernon 3.0', ref: '2754936549' },
-    { n: 'Bomba de suspensión Boundary 1.0SH', ref: '2883370001' },
-    { n: 'Luz trasera Campbell 20 D IL', ref: '4234320001' },
-    { n: 'Protector de vaina', ref: '4281610001' },
-    { n: 'Mochila Gear 40', ref: '4179967868' },
-    { n: 'Bolsa Bike Transport Premium 2.0', ref: '2645070001' }
+  { b: 'SCOTT', search: 1, i: [] },
+  { b: 'SYNCROS', search: 1, other: 1, otherRef: 1, i: [] },
+  { b: 'CASTELLI', i: [ // ropa con el diseño del equipo: solo prenda y talla
+    { n: 'Maillot corto del equipo', o: [['Talla', ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL']]] },
+    { n: 'Maillot largo del equipo', o: [['Talla', ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL']]] },
+    { n: 'Culote corto del equipo', o: [['Talla', ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL']]] },
+    { n: 'Culote largo del equipo', o: [['Talla', ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL']]] },
+    { n: 'Chaleco cortaviento del equipo', o: [['Talla', ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL']]] }
   ] },
   { b: 'NUTRINOVEX', i: [
     { n: 'Gel Longovit 360 (30 g de hidratos)', o: [['Sabor', ['Neutro', 'Cola', 'Fresa kiwi', 'Fresa plátano', 'Frutos del bosque', 'Lima limón', 'Mango mandarina', 'Manzana verde con cafeína', 'Sandía']]] },
@@ -110,9 +98,10 @@ window.DEMO_APP = function (K) {
   ] }
 ];
   /* CATALOGO-FIN */
-  var SCOTT_DEMO = { v: 'demo', s: [['S', 'M', 'L'], ['UNICA'], ['XS', 'S', 'M', 'L', 'XL'], ['40', '41', '42', '43', '44', '45']], a: [ // muestra: el catálogo completo solo lo da el servidor
-    ['427053', 'CASCO CENTRIC RC MIPS (CE)', [['0002', 'WHITE', 0]]], ['427252', 'CASCO CADENCE RC MIPS (CE)', [['0002', 'WHITE', 0]]], ['426691', 'GAFAS DE SOL BLADE LS', [['0001', 'BLACK', 1], ['0002', 'WHITE', 1]]],
-    ['419385', 'GUANTE ULTD. SF', [['0001', 'BLACK', 2], ['8359', 'PORTOBELLO BEIGE', 2]]], ['427838', 'ZAPATILLAS MTB RC ULTIMATE', [['0001', 'BLACK', 3], ['0002', 'WHITE', 3]]], ['427837', 'ZAPATILLAS ROAD RC ULTIMATE', [['0002', 'WHITE', 3]]] ] };
+  var SCOTT_DEMO = { v: 'demo2', s: [['S', 'M', 'L'], ['UNICA'], ['XS', 'S', 'M', 'L', 'XL'], ['40', '41', '42', '43', '44', '45'], ['70 mm', '80 mm']], a: [ // muestra: el catálogo entero solo lo da el servidor
+    ['427252', 'CASCO CADENCE RC MIPS (CE)', [['0002', 'WHITE', 0]], 'SCOTT', 'Cascos'], ['427053', 'CASCO CENTRIC RC MIPS (CE)', [['0002', 'WHITE', 0]], 'SCOTT', 'Cascos'], ['426691', 'GAFAS DE SOL BLADE LS', [['0001', 'BLACK', 1], ['0002', 'WHITE', 1]], 'SCOTT', 'Gafas'],
+    ['419385', 'GUANTE ULTD. SF', [['0001', 'BLACK', 2], ['8359', 'PORTOBELLO BEIGE', 2]], 'SCOTT', 'Guantes'], ['427838', 'ZAPATILLAS MTB RC ULTIMATE', [['0001', 'BLACK', 3], ['0002', 'WHITE', 3]], 'SCOTT', 'Zapatillas'], ['427837', 'ZAPATILLAS ROAD RC ULTIMATE', [['0002', 'WHITE', 3]], 'SCOTT', 'Zapatillas'],
+    ['427493', 'MANILLAR IC-M100-SL1, 740MM', [['0135', 'BLACK MATT', 4]], 'SYNCROS', 'Manillares'], ['423513', 'PORTABIDON CAGE COUPE CAGE 1.0', [['0135', 'BLACK MATT', 1]], 'SYNCROS', 'Portabidones'], ['234805', 'PUÑOS SYNCROS SILICONE', [['0001', 'BLACK', 1]], 'SYNCROS', 'Puños'] ] };
   function mockAiPresets() { // respuestas de ejemplo de la lectura (también en window.__mockAiPresets para pruebas)
     var f = todayISO(); if (f > '2026-11-14') f = '2026-11-14';
     var base = function (o) { return { ok: true, remaining: 18, data: Object.assign({ legible: true, tipoDocumento: null, proveedor: null, nifEmisor: null, nifValido: null, numeroDocumento: null, fecha: null, total: null, moneda: 'EUR', iva: [], aNombreDelClub: null, concepto: null, notas: '', dudas: [] }, o) }; };
@@ -155,7 +144,7 @@ window.DEMO_APP = function (K) {
           }
           if (/^material/.test(body.action)) { // v54: pedir material simulado (window.__mockMailFail: el correo del director falla la primera vez)
             if (!meD.rider) return res({ ok: false, error: 'Este apartado es solo para corredores' });
-            if (body.action === 'material') return res({ ok: true, catalog: MATERIAL, other: 'Otro artículo', scott: 'demo', race: 'Carrera de ejemplo · 21–24 ene', email: 'corredor@ejemplo.es' });
+            if (body.action === 'material') return res({ ok: true, catalog: MATERIAL, other: 'Otro artículo', scott: 'demo2', race: 'Carrera de ejemplo · 21–24 ene', email: 'corredor@ejemplo.es' });
             if (body.action === 'materialScott') return res(JSON.parse(JSON.stringify(Object.assign({ ok: true }, SCOTT_DEMO))));
             var mf = window.__mockMailFail; window.__mockMailFail = false; console.log('[demo] pedido de material', body); return res({ ok: true, id: 'M-DEMO-1', mailed: { director: !mf, rider: true }, email: 'corredor@ejemplo.es' });
           }

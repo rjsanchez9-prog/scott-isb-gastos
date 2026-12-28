@@ -1621,10 +1621,10 @@
       var same = old && JSON.stringify(old) === JSON.stringify(r); mat.info = r; cacheSet('gx.mat', r); if (!same && !(old && mat.sel && mat.sel.brand)) matRender(); // con un artículo a medio elegir no se toca la pantalla
     }).catch(function () { if (!old && state.team && state.team.t === tk) b.innerHTML = '<div class="card empty">No se pudo conectar. Revisa la cobertura y vuelve a entrar en la pestaña.</div>'; });
   }
-  function matScott() { // catálogo de Scott: se descarga una vez y se queda en el móvil hasta que cambie
+  function matScott() { // catálogo de SCOTT y SYNCROS: se descarga una vez y se queda en el móvil hasta que cambie
     if (mat.scott) return Promise.resolve(mat.scott);
     var v = mat.info.scott; try { var o = JSON.parse(lsGet(cacheKey('gx.matsc')) || 'null'); if (o && o.v === v && o.a) { mat.scott = o; return Promise.resolve(o); } } catch (e) {}
-    return api({ action: 'materialScott' }).then(function (r) { if (!r || !r.ok) { var e = new Error((r && r.error) || 'No se pudo cargar el catálogo de Scott'); e.server = true; throw e; } mat.scott = r; lsSet(cacheKey('gx.matsc'), JSON.stringify(r)); return r; });
+    return api({ action: 'materialScott' }).then(function (r) { if (!r || !r.ok) { var e = new Error((r && r.error) || 'No se pudo cargar el catálogo'); e.server = true; throw e; } mat.scott = r; lsSet(cacheKey('gx.matsc'), JSON.stringify(r)); return r; });
   }
   function matBrand(b) { return mat.info.catalog.filter(function (x) { return x.b === b; })[0]; }
   function matNorm(s) { return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
@@ -1665,8 +1665,10 @@
   function matPick(brand) {
     var box = $('mItem'), br = brand && matBrand(brand); mat.sel = brand ? { brand: brand } : null; if (!br) { box.innerHTML = ''; return; }
     if (br.search) {
-      box.innerHTML = '<label for="mFind">Busca el artículo</label><input id="mFind" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Nombre o referencia" disabled><div id="mHits"><p class="muted small">Cargando el catálogo de Scott…</p></div><div id="mForm"></div>';
-      matScott().then(function () { if (!$('mFind') || !mat.sel || mat.sel.brand !== brand) return; $('mFind').disabled = false; $('mFind').oninput = matHits; matHits(); }).catch(function (e) { if ($('mHits')) $('mHits').innerHTML = '<p class="warn">' + esc(e && e.server ? e.message : 'No se pudo conectar. Vuelve a elegir la marca.') + '</p>'; });
+      box.innerHTML = '<div id="mTypeBox"></div><label for="mFind">Busca el artículo</label><input id="mFind" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Nombre o referencia" disabled><div id="mHits"><p class="muted small">Cargando el catálogo…</p></div><div id="mForm"></div>';
+      matScott().then(function () { if (!$('mFind') || !mat.sel || mat.sel.brand !== brand) return; var ty = []; mat.scott.a.forEach(function (a) { if (a[3] === brand && ty.indexOf(a[4]) < 0) ty.push(a[4]); });
+        $('mTypeBox').innerHTML = '<label for="mType">Tipo de artículo</label><select id="mType"><option value="">Todos</option>' + ty.map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('') + '</select>';
+        $('mType').onchange = function () { $('mFind').value = ''; matHits(); }; $('mFind').disabled = false; $('mFind').oninput = matHits; matHits(); }).catch(function (e) { if ($('mHits')) $('mHits').innerHTML = '<p class="warn">' + esc(e && e.server ? e.message : 'No se pudo conectar. Vuelve a elegir la marca.') + '</p>'; });
       return;
     }
     if (br.i.length === 1 && !br.other) { box.innerHTML = '<div id="mForm"></div>'; matForm(br.i[0]); return; }
@@ -1674,13 +1676,13 @@
     $('mArt').onchange = function () { if (this.value === '') { $('mForm').innerHTML = ''; mat.sel = { brand: brand }; } else if (this.value === 'o') matForm(null); else matForm(br.i[Number(this.value)]); };
   }
   function matHits() {
-    var q = matNorm($('mFind').value).trim(), box = $('mHits'), w = q.split(/\s+/).filter(Boolean), more = '<button type="button" class="linkbtn" id="mNo">No lo encuentro: escribirlo a mano</button>'; $('mForm').innerHTML = '';
-    if (q.length < 2) box.innerHTML = '<p class="muted small">Por ejemplo «casco centric», «guante ultd» o la referencia. Está el catálogo completo.</p>';
+    var q = matNorm($('mFind').value).trim(), box = $('mHits'), w = q.split(/\s+/).filter(Boolean), b0 = mat.sel.brand, ty = $('mType').value, more = matBrand(b0).other ? '<button type="button" class="linkbtn" id="mNo">No lo encuentro: escribirlo a mano</button>' : ''; mat.sel = { brand: b0 }; $('mForm').innerHTML = '';
+    if (q.length < 2 && !ty) box.innerHTML = '<p class="muted small">Elige el tipo de artículo o escribe su nombre o referencia.</p>';
     else {
-      var all = mat.scott.a.filter(function (a) { if (!a.k) a.k = matNorm(a[1]) + ' ' + a[2].map(function (c) { return a[0] + c[0]; }).join(' '); return w.every(function (x) { return a.k.indexOf(x) >= 0; }); });
-      box.innerHTML = all.length ? '<div class="mhits">' + all.slice(0, 30).map(function (a) { return '<button type="button" data-c="' + a[0] + '"><b>' + esc(a[1]) + '</b><small>Ref. ' + a[0] + (a[2].length > 1 ? ', ' + a[2].length + ' colores' : '') + '</small></button>'; }).join('') + '</div>' + (all.length > 30 ? '<p class="muted small">Hay ' + all.length + ' resultados. Escribe algo más para afinar.</p>' : '') : '<p class="muted small">No hay ningún artículo con ese nombre o referencia.</p>';
+      var all = mat.scott.a.filter(function (a) { if (!a.k) a.k = matNorm(a[1]) + ' ' + a[2].map(function (c) { return a[0] + c[0]; }).join(' '); return a[3] === b0 && (!ty || a[4] === ty) && w.every(function (x) { return a.k.indexOf(x) >= 0; }); });
+      box.innerHTML = all.length ? '<div class="mhits">' + all.slice(0, 60).map(function (a) { return '<button type="button" data-c="' + a[0] + '"><b>' + esc(a[1]) + '</b><small>Ref. ' + a[0] + (a[2].length > 1 ? ', ' + a[2].length + ' colores' : '') + '</small></button>'; }).join('') + '</div>' + (all.length > 60 ? '<p class="muted small">Hay ' + all.length + ' resultados. Escribe algo más para afinar.</p>' : '') : '<p class="muted small">No hay ningún artículo con ese nombre o referencia.</p>';
     }
-    box.insertAdjacentHTML('beforeend', more); $('mNo').onclick = function () { box.innerHTML = ''; matForm(null); };
+    box.insertAdjacentHTML('beforeend', more); if (more) $('mNo').onclick = function () { box.innerHTML = ''; matForm(null); };
     Array.prototype.forEach.call(box.querySelectorAll('[data-c]'), function (b) { b.onclick = function () { var a = mat.scott.a.filter(function (x) { return x[0] === b.dataset.c; })[0]; $('mFind').value = a[1]; box.innerHTML = ''; matForm(null, a); }; });
   }
   function matSelect(id, label, vals) { return '<label for="' + id + '">' + esc(label) + '</label><select id="' + id + '">' + (vals.length > 1 ? '<option value="">Elige…</option>' : '') + vals.map(function (v) { return '<option value="' + esc(v[0]) + '">' + esc(v[1]) + '</option>'; }).join('') + '</select>'; }
