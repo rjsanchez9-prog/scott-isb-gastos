@@ -23,11 +23,11 @@
     f.className = ''; f.style.width = pc + '%'; t.textContent = 'Subiendo ' + fmtBytes(total) + ' · ' + pc + ' %';
   }
   function show(view) {
-    ['loginView', 'formView', 'doneView', 'mineView', 'matView', 'docsView'].forEach(function (v) { $(v).hidden = v !== view; });
+    ['loginView', 'formView', 'doneView', 'mineView', 'matView', 'carView', 'docsView'].forEach(function (v) { $(v).hidden = v !== view; });
     $('logout').hidden = view === 'loginView'; $('tabs').hidden = view === 'loginView'; $('guideLink').hidden = view !== 'loginView' && view !== 'docsView' && view !== 'mineView';
     if (view === 'loginView') { $('queueChip').hidden = true; $('queueBanner').hidden = true; state.qOpen = false; }
-    $('tabUpload').classList.toggle('active', view !== 'mineView' && view !== 'docsView' && view !== 'matView'); $('tabMat').classList.toggle('active', view === 'matView'); $('tabMine').classList.toggle('active', view === 'mineView'); $('tabDocs').classList.toggle('active', view === 'docsView');
-    var rider = !!(state.team && state.team.role === 'corredor'); $('tabDocs').hidden = !state.team; $('tabMat').hidden = !(state.team && state.team.rider); $('tabUpload').hidden = rider; $('tabMine').hidden = rider;
+    $('tabUpload').classList.toggle('active', view !== 'mineView' && view !== 'docsView' && view !== 'matView' && view !== 'carView'); $('tabCar').classList.toggle('active', view === 'carView'); $('tabMat').classList.toggle('active', view === 'matView'); $('tabMine').classList.toggle('active', view === 'mineView'); $('tabDocs').classList.toggle('active', view === 'docsView');
+    var rider = !!(state.team && state.team.role === 'corredor'); $('tabDocs').hidden = $('tabCar').hidden = !state.team; $('tabMat').hidden = !(state.team && state.team.rider); $('tabUpload').hidden = rider; $('tabMine').hidden = rider;
     window.scrollTo(0, 0);
   }
   function todayISO() { return new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
@@ -66,7 +66,7 @@
   }
   function clearSession() { // borra credenciales y preferencias de la persona; la cola de gastos pendientes se conserva
     state.mpin = ''; state.pins = {}; state.team = null;
-    try { ['gx.pw', 'gx.ts', 'gx.payer', 'gx.cfg', 'gx.pins', 'gx.mpin', 'gx.person', 'gx.events', cacheKey('gx.docs'), cacheKey('gx.mine'), cacheKey('gx.mat'), cacheKey('gx.matd')].forEach(function (k) { localStorage.removeItem(k); sessionStorage.removeItem(k); }); } catch (e) {}
+    try { ['gx.pw', 'gx.ts', 'gx.payer', 'gx.cfg', 'gx.pins', 'gx.mpin', 'gx.person', 'gx.events', cacheKey('gx.docs'), cacheKey('gx.mine'), cacheKey('gx.mat'), cacheKey('gx.matd'), cacheKey('gx.carr'), cacheKey('gx.carl'), cacheKey('gx.rank')].forEach(function (k) { localStorage.removeItem(k); sessionStorage.removeItem(k); }); } catch (e) {}
   }
   // v52: última respuesta de «Documentos» y «Mis gastos» de la persona que ha entrado; se enseña al momento y el servidor la renueva por detrás. Se borra al salir.
   function cacheKey(k) { return k + (MOCK ? '.demo' : CFG.env ? '.' + CFG.env : ''); }
@@ -273,7 +273,7 @@
   /** Cierra la sesión en este móvil. Primero las credenciales y lo guardado; la limpieza de pantalla va después y nunca puede impedirlo. keep: el gasto a medias se queda en el borrador (sesión caducada). */
   function leave(keep) {
     try { if (keep) draftSave(); else draftClear(true); } catch (e) {}
-    draft.on = false; clearSession(); state.password = ''; state.docs = null; matReset(); $('matBody').innerHTML = ''; mine.res = null; mine.seq = (mine.seq || 0) + 1; cambio(); sinLote = false; if ($('todoCard')) { $('todoCard').hidden = true; $('todoCard').innerHTML = ''; } $('queueBanner').hidden = true;
+    draft.on = false; clearSession(); state.password = ''; state.docs = null; matReset(); $('matBody').innerHTML = ''; if (car) car.reset(); mine.res = null; mine.seq = (mine.seq || 0) + 1; cambio(); sinLote = false; if ($('todoCard')) { $('todoCard').hidden = true; $('todoCard').innerHTML = ''; } $('queueBanner').hidden = true;
     try { formWipe(); } catch (e) {}
     show('loginView');
   }
@@ -363,7 +363,7 @@
       b.addEventListener('click', function () { sel.value = b.dataset.v; lsSet('gx.payer', p[0]); onPersonChange(); });
       box.appendChild(b);
     });
-    $('whoAmI').textContent = 'Has entrado como ' + state.team.name + '.';
+    $('whoAmI').textContent = 'Has entrado como ' + state.team.name + '.'; $('heroWho').textContent = 'Hola, ' + state.team.name.split(' ')[0];
     var last = lsGet('gx.payer'); sel.value = names[last] || state.team.name; onPersonChange();
   }
   function markPayer() { var v = $('person').value; Array.prototype.forEach.call($('payerTiles').querySelectorAll('.dtile'), function (b) { var on = b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); }); }
@@ -1318,13 +1318,16 @@
   var MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
   function monthLabel(ym) { var m = /^(\d{4})-(\d{2})/.exec(String(ym || '')); return m ? MONTHS[Number(m[2]) - 1] + ' ' + m[1] : 'Sin fecha'; }
   // Gráficos de «Mis gastos» (SVG dibujado a mano, solo con la respuesta del servidor; los anulados no cuentan)
-  function mineCharts(items, reimb) {
+  /* v57: la cifra principal de la pantalla (céntimos y € en pequeño) y la barra de lo ya liquidado */
+  function heroNum(n) { var p = fmt(n).split(','); return '<p class="hn">' + p[0] + '<small>,' + p[1] + ' €</small></p>'; }
+  function heroBar(pend, paid) { var t = (Number(pend) || 0) + (Number(paid) || 0); return t > 0 ? '<div class="hbar" role="img" aria-label="Liquidado ' + Math.round(paid / t * 100) + ' %"><i style="width:' + Math.max(0, Math.min(100, paid / t * 100)).toFixed(1) + '%"></i></div>' : ''; }
+  function mineCharts(items, reimb, inHero) {
     var live = (items || []).filter(function (i) { return i.status !== 'Anulado'; });
     if (!live.length) return '<p class="muted small nochart">Sin gastos todavía: aquí verás el resumen cuando subas el primero.</p>';
     var pend = 0, paid = 0, h = '';
     live.forEach(function (i) { var a = Number(i.amount) || 0; if (i.status === 'Pendiente') pend += a; else if (i.status === 'Liquidado') paid += a; });
     var tot = Math.round((pend + paid) * 100) / 100;
-    if (tot > 0) { // barra apilada pendiente / liquidado
+    if (tot > 0 && !inHero) { // (con la cifra grande arriba ya se ve ahí) barra apilada pendiente / liquidado
       var pp = Math.round(pend / tot * 100), pq = 100 - pp, w1 = pend / tot * 100, lab = 'Pendiente ' + fmt(pend) + ' € (' + pp + ' %) y liquidado ' + fmt(paid) + ' € (' + pq + ' %)';
       h += '<div class="mchart"><p class="mct">Pendiente y liquidado</p><svg class="stack" viewBox="0 0 100 12" preserveAspectRatio="none" role="img" aria-label="' + esc(lab) + '"><title>' + esc(lab) + '</title>'
         + (pend > 0 ? '<rect x="0" y="0" width="' + w1.toFixed(2) + '" height="12" class="sp"><title>Pendiente: ' + esc(fmt(pend)) + ' €</title></rect>' : '')
@@ -1392,9 +1395,9 @@
     var res = mine.res, person = mine.person, body = $('mineBody'), html = '';
     if (!res.ok) html += '<p class="warn">' + esc(res.network ? 'Sin conexión: no se puede consultar el servidor. Solo se muestran los gastos guardados en este móvil.' : (res.error || 'No se pudo consultar')) + '</p>';
     else if (res.master) html += '<p class="muted small" style="margin-bottom:8px">Consulta con PIN maestro: estás viendo los gastos de ' + esc(res.person) + '.</p>';
-    else if (res.reimbursable) html += '<div class="tiles"><div class="tile main full"><small>' + (res.supplier ? 'Pendiente de pago a proveedores' : 'Pendiente de cobro') + '</small><b>' + fmt(res.pending) + ' €</b></div><div class="tile"><small>Ya liquidado</small><b>' + fmt(res.paid) + ' €</b></div><div class="tile"><small>Total subido</small><b>' + fmt(res.total) + ' €</b></div></div>';
-    else html += '<div class="tiles"><div class="tile main full"><small>Pagado con la tarjeta del club (no se liquida)</small><b>' + fmt(res.total) + ' €</b></div></div>';
-    if (res.ok) html += mineCharts(res.items || [], !!res.reimbursable);
+    else if (res.reimbursable) html += '<div class="hero"><p class="hl">' + (res.supplier ? 'Pendiente de pago a proveedores' : 'Pendiente de cobro') + '</p>' + heroNum(res.pending) + heroBar(res.pending, res.paid) + '<div class="hglass"><span>Ya liquidado<b>' + fmt(res.paid) + ' €</b></span><span>Total subido<b>' + fmt(res.total) + ' €</b></span></div></div>';
+    else html += '<div class="hero"><p class="hl">Pagado con la tarjeta del club (no se liquida)</p>' + heroNum(res.total) + '</div>';
+    if (res.ok) html += mineCharts(res.items || [], !!res.reimbursable, !res.master && !!res.reimbursable);
     var all = [];
     mine.local.forEach(function (i) { all.push({ event: i.info.label, status: 'Sin enviar', amount: Number(i.data.amount) || 0, li: '<li><span class="t">' + esc(i.info.label) + '</span><span class="a">' + fmt(i.data.amount) + ' €</span><span class="s">' + esc(i.data.concept) + ' · ' + esc(dmy(i.data.date)) + '</span><span class="s" style="text-align:right"><span class="pill local">Sin enviar</span></span></li>' }); });
     if (res.ok) res.items.forEach(function (i) {
@@ -1482,8 +1485,8 @@
   function renderDocs() {
     var r = state.docs, b = $('docsBody'), it = r.items, todo = it.filter(function (i) { return i.required && /falta|antigua|caducado/.test(i.state); });
     var soon = it.filter(function (i) { return i.state === 'pronto'; }), pc = r.total ? Math.round(r.done / r.total * 100) : 100, h = '';
-    h += '<div class="card"><div class="dhead"><b>' + (todo.length ? 'Te falta' + (todo.length === 1 ? '' : 'n') + ' ' + todo.length + ' documento' + (todo.length === 1 ? '' : 's') : '¡Tienes todo al día!') + '</b><span>' + r.done + ' de ' + r.total + '</span></div>'
-      + '<div class="dbar"><i style="width:' + pc + '%"></i></div><p class="muted small">Los documentos <b class="kup">Subir</b> son fotos o PDF de tu documentación. Los <b class="ksign">Firmar</b> los lees y firmas aquí con el dedo. Todo se guarda en una carpeta privada del club.</p></div>';
+    h += '<div class="hero"><p class="hl">' + (todo.length ? 'Te falta' + (todo.length === 1 ? '' : 'n') + ' ' + todo.length + ' documento' + (todo.length === 1 ? '' : 's') : 'Tienes todo al día') + '</p><p class="hn">' + r.done + '<small> de ' + r.total + '</small></p>'
+      + '<div class="hbar" aria-hidden="true"><i style="width:' + pc + '%"></i></div></div><div class="card"><p class="muted small" style="margin:0">Los documentos <b class="kup">Subir</b> son fotos o PDF de tu documentación. Los <b class="ksign">Firmar</b> los lees y firmas aquí con el dedo. Todo se guarda en una carpeta privada del club.</p></div>';
     function block(t, list) { if (list.length) h += '<h3 class="dsec">' + t + '</h3><div class="card dlist">' + list.map(docRow).join('') + '</div>'; }
     block('Pendiente', todo);
     block('Caduca pronto', soon);
@@ -1613,6 +1616,16 @@
     matReset(); mat.by = state.team.name;
     try { var d = JSON.parse(lsGet(cacheKey('gx.matd')) || 'null'); if (d && d.by === mat.by) { mat.lines = Array.isArray(d.lines) ? d.lines : []; mat.how = d.how || ''; mat.cid = d.cid || ''; mat.sig = d.sig || ''; } } catch (e) {}
   }
+  /* v57: «Carreras» va en su propio archivo y no se descarga hasta abrir la pestaña: el arranque no carga con él */
+  var car = null, carP = null;
+  function openCar() {
+    if (car) return car.open();
+    show('carView'); $('carBody').innerHTML = '<div class="hero"><p class="hl">Temporada 2027</p><h1>Carreras</h1></div><div class="card empty">Cargando las carreras…</div>';
+    carP = carP || new Promise(function (ok, mal) {
+      var l = document.createElement('link'), s = document.createElement('script'), n = 2, ya = function () { if (!--n) ok(); }; l.rel = 'stylesheet'; l.href = 'carreras.css?v=57'; s.src = 'carreras.js?v=57'; l.onload = s.onload = ya; l.onerror = s.onerror = mal; document.head.appendChild(l); document.head.appendChild(s);
+    });
+    carP.then(function () { car = car || window.CARRERAS({ $: $, esc: esc, api: api, state: state, cacheGet: cacheGet, cacheSet: cacheSet, show: show, todayISO: todayISO, dmy: dmy, toast: toast }); if (state.team && !$('carView').hidden) car.open(); }, function () { carP = null; if (!$('carView').hidden) $('carBody').innerHTML = '<div class="card empty">No se pudo cargar. Revisa la cobertura y vuelve a tocar la pestaña.</div>'; });
+  }
   function openMat() {
     show('matView'); matLoad();
     var old = mat.info || cacheGet('gx.mat'), tk = state.team.t, b = $('matBody');
@@ -1643,7 +1656,7 @@
     }
     // Con artículos en el pedido: '' = ¿otro o terminar? · 'add' = eligiendo artículo · 'end' = entrega y envío (solo aquí se puede enviar)
     var step = n ? mat.step : 'add';
-    if (step === 'add') h = '<div class="card"><h1>' + (n ? 'Añadir otro artículo' : 'Pedir material') + '</h1><p class="muted small">' + (n ? 'Se suma a tu pedido. Lo envías todo junto al terminar.' : 'Añade todos los artículos que necesites, de las marcas que quieras. Se envían juntos, en un solo pedido.') + '</p>'
+    if (step === 'add') h = '<div class="card">' + (n ? '<h1>Añadir otro artículo</h1>' : '') + '<p class="muted small">' + (n ? 'Se suma a tu pedido. Lo envías todo junto al terminar.' : 'Añade todos los artículos que necesites, de las marcas que quieras. Se envían juntos, en un solo pedido.') + '</p>'
       + '<label for="mBrand">Marca</label><select id="mBrand"><option value="">Elige la marca…</option>' + mat.info.catalog.map(function (b) { return '<option>' + esc(b.b) + '</option>'; }).join('') + '</select><div id="mItem"></div></div>';
     if (n) {
       h += '<div class="card"><div class="dhead"><b>Tu pedido</b><span>' + n + (n === 1 ? ' artículo' : ' artículos') + '</span></div><ul class="mlist">' + mat.lines.map(function (l, i) {
@@ -1789,6 +1802,7 @@
   });
   $('tabMine').addEventListener('click', openMine);
   $('tabMat').addEventListener('click', openMat);
+  $('tabCar').addEventListener('click', openCar);
   $('tabDocs').addEventListener('click', function () { show('docsView'); openDocs(); });
   $('minePerson').addEventListener('change', onMinePersonChange);
   $('mineBtn').addEventListener('click', function () { loadMine(); });
@@ -1857,12 +1871,12 @@
 
   /* ---------- demostración (?mock=1): su código y sus datos están en app-demo.js y solo se descargan entonces ---------- */
   var demo = MOCK ? new Promise(function (ok, mal) {
-    var s = document.createElement('script'); s.src = 'app-demo.js?v=56'; s.onload = function () { ok(window.DEMO_APP({ ai: ai, docTypes: docTypes, done: done, esc: esc, mine: mine, netError: netError, state: state, submit: submit, todayISO: todayISO })); }; s.onerror = function () { mal(new Error('No se pudo abrir la demostración')); }; document.head.appendChild(s);
+    var s = document.createElement('script'); s.src = 'app-demo.js?v=57'; s.onload = function () { ok(window.DEMO_APP({ ai: ai, docTypes: docTypes, done: done, esc: esc, mine: mine, netError: netError, state: state, submit: submit, todayISO: todayISO })); }; s.onerror = function () { mal(new Error('No se pudo abrir la demostración')); }; document.head.appendChild(s);
   }) : null;
 
   /* ---------- arranque ---------- */
   var pw = savedPassword(), ts = readTs();
-  if (!ts) try { ['gx.ts', cacheKey('gx.docs'), cacheKey('gx.mine'), cacheKey('gx.mat'), cacheKey('gx.matd')].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {} // sesión caducada: fuera también lo que se guardó con ella
+  if (!ts) try { ['gx.ts', cacheKey('gx.docs'), cacheKey('gx.mine'), cacheKey('gx.mat'), cacheKey('gx.matd'), cacheKey('gx.carr'), cacheKey('gx.carl'), cacheKey('gx.rank')].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {} // sesión caducada: fuera también lo que se guardó con ella
   draftPurge();
   show('loginView'); $('teamEmail').value = lsGet('gx.email') || '';
   if (MOCK) { demo.then(function (d) { d.mockAiPresets(); }).catch(function () {}); if (/[?&]offline=1/.test(location.search)) window.__mockOffline = true; } // &offline=1: el servidor simulado falla por red (para probar la cola)

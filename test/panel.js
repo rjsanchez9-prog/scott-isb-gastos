@@ -62,9 +62,9 @@
     return s.charAt(0).toUpperCase() + s.slice(1);
   }
   function ico(n) { return '<svg class="ico"><use href="#i-' + n + '"/></svg>'; }
-  function kpi(go, cifra, etiqueta, peq, color, icono, barra) {
-    return '<button type="button" class="kpi-tarjeta c-' + color + '" data-ir="' + go + '"><span class="icono-circulo ' + (color === 'marca' ? '' : color) + '">' + ico(icono) + '</span><span class="txt"><span class="cifra">' + cifra + '</span><span class="etiqueta">' + esc(etiqueta) + '</span>'
-      + (peq ? '<span class="peq">' + esc(peq) + '</span>' : '') + (barra != null ? '<span class="kbar" aria-hidden="true"><i style="width:' + Math.max(0, Math.min(100, barra)) + '%"></i></span>' : '') + '</span></button>';
+  function kpi(go, cifra, etiqueta, peq, color, icono) { // v57: una línea por dato (icono, qué es, cifra a la derecha)
+    return '<button type="button" class="dato" data-ir="' + go + '"><span class="icono-circulo ' + (color === 'marca' ? '' : color) + '">' + ico(icono) + '</span><span class="txt"><b>' + esc(etiqueta) + '</b>'
+      + (peq ? '<small>' + esc(peq) + '</small>' : '') + '</span><span class="cifra">' + cifra + '</span></button>';
   }
   function fila(color, icono, titulo, sub, cuando, botones) {
     return '<li><span class="icono-circulo ' + color + '">' + ico(icono) + '</span><div class="que"><strong>' + esc(titulo) + '</strong>' + (sub ? esc(sub) : '') + (cuando ? '<span class="peq">' + esc(cuando) + '</span>' : '') + '</div><div class="acciones">'
@@ -92,7 +92,7 @@
     /* cifras: solo las que no son tareas (las tareas van en la lista) */
     var k = '', fa = r.facturacion, imps = r.impuestos || [], cqT = A.curQuarter(), tr = imps.filter(function (x) { return x.quarter === cqT; })[0];
     var c = r.control || {}, h = c.health || c, miss = Array.isArray(h.missing) ? h.missing.length : (Number(h.missing) || 0), hayCtl = !!(c.backup || c.at), bien = hayCtl && miss === 0 && /^OK/.test(String(c.backup || ''));
-    if (pc != null) k += kpi('cq:presupuesto', pc + '<small>%</small>', 'Presupuesto consumido', fmt(real) + ' € de ' + fmt(prev) + ' €', pc > 100 ? 'error' : (pc > 85 ? 'aviso' : 'marca'), 'porcentaje', pc);
+    var ppto = pc == null ? '' : '<button type="button" class="hglass" data-ir="cq:presupuesto"><span>Presupuesto consumido</span><b>' + pc + ' %</b><span class="hbar" aria-hidden="true"><i style="width:' + Math.max(0, Math.min(100, pc)) + '%"></i></span><span>' + fmt(real) + ' € de ' + fmt(prev) + ' €</span></button>';
     k += kpi('his', fmt(gasto) + '<small>€</small>', 'Gastado con IVA', plural(nDocs, 'gasto registrado', 'gastos registrados'), 'marca', 'tabla');
     k += kpi('liq', fmt(pendTot) + '<small>€</small>', 'Listo para liquidar', listos.length ? plural(listos.length, 'persona', 'personas') + ' · ' + fmt(pend) + ' € pendientes en total' : (pend ? fmt(pend) + ' € pendientes, sin revisar' : 'nada pendiente'), listos.length ? 'ok' : 'neutro', 'euro');
     if (fa && A.v48()) k += kpi('fac', fmt(fa.totalSinCobrar) + '<small>€</small>', 'Facturado sin cobrar', plural(Number(fa.emitidasSinCobrar) || 0, 'factura', 'facturas') + (fa.nextNumber ? ' · próxima ' + fa.nextNumber : ''), Number(fa.emitidasSinCobrar) ? 'aviso' : 'ok', 'facturar');
@@ -121,10 +121,11 @@
     /* plazos */
     var plazos = dl.length ? '<ul class="lista-simple">' + dl.slice(0, 6).map(function (d) { var n = Number(d.days), cl = n < 0 ? 'error' : (n <= 7 ? 'aviso' : ''); return '<li><span class="izq"><span class="punto ' + (n < 0 ? 'error' : (n <= 7 ? 'aviso' : 'ok')) + '"></span>' + esc(d.title) + '<small>' + esc(bonito(d.date)) + (d.note ? ' · ' + esc(d.note) : '') + '</small></span><b class="' + cl + '">' + esc(A.daysText(n)) + '</b></li>'; }).join('') + '</ul>' : '<p class="muted small" style="margin:0">Sin plazos próximos.</p>';
 
-    box.innerHTML = '<div class="cab-vista"><div><h1>' + saludo() + '</h1><span class="sub">' + fechaLarga() + '</span></div>'
+    var urg = P.filter(function (x) { return x.o <= 1; }).length;
+    box.innerHTML = '<div class="cab-vista portada"><div class="resumen"><h1 class="hl">' + saludo() + ' · ' + fechaLarga() + '</h1><p class="hn">' + (P.length || 'Todo al día') + (P.length ? '<small> ' + (P.length === 1 ? 'asunto pendiente' : 'asuntos pendientes') + '</small>' : '') + '</p>' + (P.length ? '<p class="hl">' + (urg ? urg + ' para atender primero' : 'Ninguno urgente') + '</p>' : '') + '</div>' + ppto
       + '<div class="acciones"><button type="button" class="btn medio blanco" id="btnExtracto">' + ico('subir') + 'Subir extracto</button><button type="button" class="btn medio blanco" id="btnNuevaFactura">' + ico('factura') + 'Factura recibida</button>' + (A.v48() ? '<button type="button" class="btn medio blanco" id="btnFacturaPat">' + ico('facturar') + 'Factura a patrocinador</button>' : '') + '</div></div>'
-      + '<div class="inicio-rejilla"><div class="tarjeta" id="listaPendientes"><div class="cab-tarjeta"><h2>Qué hay que hacer' + (P.length ? ' <span class="insignia">' + P.length + '</span>' : '') + '</h2></div>' + lista + '</div>'
-      + '<div class="columna"><div class="kpis-inicio">' + k + '</div>'
+      + '<div class="inicio-rejilla"><div class="tarjeta" id="listaPendientes"><div class="cab-tarjeta"><h2>Qué hay que hacer</h2></div>' + lista + '</div>'
+      + '<div class="columna"><div class="tarjeta datos"><div class="cab-tarjeta"><h2>Cuentas</h2></div>' + k + '</div>'
       + '<div class="tarjeta"><div class="cab-tarjeta"><h2>Próximos plazos</h2><button type="button" class="enlace-ver" data-ir="imp">Impuestos</button></div>' + plazos + '</div></div></div>';
     var ext = $('btnExtracto'); ext.addEventListener('click', function () { var u = $('cqUp'); if (u) u.click(); });
     Array.prototype.forEach.call(box.querySelectorAll('[data-ir]'), function (b) { b.addEventListener('click', function () { irA(b.dataset.ir); }); });

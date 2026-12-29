@@ -78,17 +78,6 @@ main.contenido > div[id^="tab-"] { max-width: none; margin: 0; }
 .btn.medio .ico { width: 18px; height: 18px; }
 .btn.blanco { background: #fff; color: var(--text); border-color: var(--line); }
 .btn.blanco:hover { background: var(--bg); }
-.kpis-inicio { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.kpis-inicio .kpi-tarjeta:nth-child(odd):last-child { grid-column: 1 / -1; }
-.kpi-tarjeta { display: flex; align-items: center; gap: 12px; background: #fff; border-radius: 14px; padding: 12px 16px; box-shadow: var(--sombra); text-decoration: none; color: inherit; border: 0; border-left: 5px solid var(--c, var(--muted)); transition: transform .1s, box-shadow .1s; font: inherit; text-align: left; cursor: pointer; min-height: 84px; }
-.kpi-tarjeta:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(30, 50, 53, .12); }
-.kpi-tarjeta .icono-circulo { background: color-mix(in srgb, var(--c, var(--muted)) 14%, white); color: var(--c, var(--muted)); }
-.kpi-tarjeta .cifra { display: block; font-size: 1.4rem; font-weight: 800; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.kpi-tarjeta .cifra small { font-size: 1rem; font-weight: 700; color: var(--muted); margin-left: 2px; }
-.kpi-tarjeta .etiqueta { display: block; font-size: .7rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; font-weight: 700; margin-top: 4px; line-height: 1.2; }
-.kpi-tarjeta .peq { display: block; font-size: .76rem; color: var(--muted); margin-top: 3px; }
-.kpi-tarjeta .kbar { margin-top: 6px; height: 5px; }
-.kpi-tarjeta .txt { min-width: 0; flex: 1; }
 .c-ok { --c: var(--ok); } .c-aviso { --c: #C98A00; } .c-error { --c: var(--danger); } .c-azul { --c: #2E86DE; } .c-marca { --c: var(--brand); } .c-neutro { --c: #8A9A9D; }
 .icono-circulo { width: 38px; height: 38px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; background: var(--tinte); color: var(--brand-dark); }
 .icono-circulo.ok { background: #E4F5EA; color: var(--ok); }
@@ -99,13 +88,13 @@ main.contenido > div[id^="tab-"] { max-width: none; margin: 0; }
 
 .inicio-rejilla { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .inicio-rejilla .columna { display: grid; gap: 16px; }
-.tarjeta { background: #fff; border-radius: 14px; box-shadow: var(--sombra); padding: 18px 20px; margin: 0; }
-.tarjeta h2 { font-size: 1rem; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+.tarjeta { background: #fff; border-radius: 16px; box-shadow: var(--sombra); padding: 16px 24px; margin: 0; }
+.tarjeta h2 { font-size: 20px; letter-spacing: -.01em; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
 .tarjeta .cab-tarjeta { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
 .tarjeta .cab-tarjeta h2 { margin: 0; }
 .enlace-ver { font-size: .82rem; font-weight: 700; color: var(--brand-light); background: none; border: 0; padding: 0; font-family: inherit; cursor: pointer; white-space: nowrap; }
 .enlace-ver:hover { text-decoration: underline; }
-.grupo-pend { font-size: .74rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 14px 0 2px; }
+.grupo-pend { font-size: 14px; color: var(--muted); margin: 14px 0 2px; }
 .grupo-pend:first-of-type { margin-top: 0; } .grupo-pend span { font-weight: 600; }
 /* detalle bajo «Hoy»: cuadre y presupuesto, en dos columnas si caben */
 .pan-hoy { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 16px; align-items: start; }
@@ -184,10 +173,6 @@ main.contenido > div[id^="tab-"] { max-width: none; margin: 0; }
   .superior { padding: 0 12px; gap: 8px; height: 56px; }
   .btn-icono.texto-oculto span { display: none; }
   main.contenido { padding: 14px 12px 100px; }
-  .kpis-inicio { gap: 8px; }
-  .kpi-tarjeta { padding: 12px; gap: 10px; min-height: 0; }
-  .kpi-tarjeta .cifra { font-size: 1.25rem; }
-  .kpi-tarjeta .icono-circulo { display: none; }
   .cab-vista h1 { font-size: 1.2rem; }
   .cab-vista .acciones { width: 100%; }
   .cab-vista { margin-bottom: 12px; }
@@ -229,3 +214,26 @@ main.contenido > div[id^="tab-"] { max-width: none; margin: 0; }
 #revRight .qrow .n { white-space: nowrap; }
 /* v47.3: ventanas, visor, espera y avisos por encima del menú lateral (30) y la barra superior (25) */
 body.panel .fixwrap { z-index: 40; } body.panel .vwwrap { z-index: 41; } body.panel .busy { z-index: 45; } body.panel .toast { z-index: 46; }
+
+/* v57: portada de «Hoy» (una cifra grande, el presupuesto y los tres botones) y «Cuentas» en líneas */
+.portada { color: #fff; border-radius: 16px; padding: 24px; gap: 16px 24px; align-items: center; margin-bottom: 16px; background: var(--monte) bottom/100% 120px no-repeat, var(--luz); }
+.portada .resumen { flex: 1 1 280px; min-width: 0; }
+.portada h1.hl { font-size: 14px; } .portada .hn + .hl { margin: 4px 0 0; }
+.portada .hglass { flex: 0 1 300px; display: block; margin: 0; font: inherit; font-size: 14px; color: #DCEAEC; text-align: left; cursor: pointer; }
+.portada .hglass span { display: block; } .portada .hglass .hbar { margin: 4px 0 8px; } .portada .hglass .hbar i { height: 100%; }
+.portada .hglass:hover, .portada .acciones .btn:hover { background: rgba(255, 255, 255, .2); }
+.portada :focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.portada .acciones { flex: 1 1 100%; }
+.portada .acciones .btn { background: rgba(255, 255, 255, .13); border-color: rgba(255, 255, 255, .28); color: #fff; }
+.dato { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 12px; align-items: center; width: 100%; min-height: 64px; padding: 8px 0; border: 0; border-top: 1px solid var(--line); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.cab-tarjeta + .dato { border-top: 0; }
+.dato:hover b { color: var(--brand-light); }
+.dato .txt b { display: block; font-size: 14px; } .dato .txt small { display: block; font-size: 13px; color: var(--muted); }
+.dato .cifra { font-size: 20px; font-weight: 800; letter-spacing: -.02em; white-space: nowrap; font-variant-numeric: tabular-nums; } .dato .cifra small { font-size: 14px; color: var(--muted); margin-left: 2px; }
+@media (max-width: 700px) {
+  .tarjeta { padding: 16px; }
+  .portada { margin: -14px -12px 16px; border-radius: 0; padding: 16px 16px 24px; }
+  .portada .hglass { flex: 1 1 100%; }
+  .dato { grid-template-columns: 30px minmax(0, 1fr) auto; }
+  .dato .icono-circulo { width: 30px; height: 30px; } .dato .icono-circulo .ico { width: 17px; height: 17px; }
+}
