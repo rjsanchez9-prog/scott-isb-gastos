@@ -1,4 +1,4 @@
-/* v57 · Carreras: calendario, etapas con su perfil, horarios, inscritos y clasificaciones. Se descarga solo al abrir la pestaña.
+/* v59 · Carreras: calendario, etapas con su perfil, horarios, inscritos y clasificaciones. Se descarga solo al abrir la pestaña.
    Los datos los da el servidor (acción «races») y se quedan en el móvil: se abre al momento y también sin cobertura. */
 window.CARRERAS = function (K) {
   'use strict';
@@ -152,35 +152,60 @@ window.CARRERAS = function (K) {
     listado(tab);
   }
   function etapa(e, i) {
-    var dato = function (t, v) { return v ? '<span>' + t + '<b>' + v + '</b></span>' : ''; }, av = (e.avit || []).filter(function (a) { return a.km != null; });
+    var dato = function (t, v) { return v ? '<span>' + t + '<b>' + v + '</b></span>' : ''; }, I = e.perfilInfo || {}, av = avits(e), tr = I.tramos || [], ed = Number(I.edicion || e.trackEdicion) || 0, ant = ed && ed < 2027, hay = e.perfil && e.perfil.length > 5, kp = I.km || e.km;
     var h = '<div class="card c-et"><div class="c-cab"><div><small>' + esc(e.fecha ? larga(e.fecha) : 'Fecha por confirmar') + '</small><h2>' + (cur.etapas.length > 1 && !cur.opciones ? e.n + '. ' : '') + esc(e.nombre || 'Recorrido') + '</h2>' + (e.modalidad ? '<small>' + esc(e.modalidad) + '</small>' : '') + '</div>' + vieja(e) + '</div>'
       + '<div class="c-datos">' + dato('Salida', e.salida ? esc(e.salida) : '') + dato('Distancia', e.km != null ? num(e.km, 1) + ' km' : '') + dato('Desnivel', e.desnivel != null ? num(e.desnivel) + ' m' : '') + '</div>';
-    if (e.perfil && e.perfil.length > 5) h += perfil(e, i) + (Number(e.trackEdicion) < 2027 ? '<p class="c-lug">Perfil del recorrido de ' + esc(e.trackEdicion) + '; el de 2027 puede cambiar.</p>' : '');
-    else if (av.length && e.km) h += tira(e, av);
+    if (hay) h += perfil(e, i); else if (av.length && kp) h += tira(kp, av);
+    if (ant) h += '<p class="c-lug">' + (hay ? (I.avit ? 'Perfil y avituallamientos' : 'Perfil') : 'Avituallamientos') + ' del recorrido de ' + ed + ' (' + num(kp, 1) + ' km); el de 2027 puede cambiar.' + (I.nota ? ' ' + esc(I.nota) + '.' : '') + '</p>';
+    if (!hay) h += '<p class="c-lug">La organización todavía no ha publicado el perfil. Lo buscamos cada día desde dos semanas antes.</p>';
     if (e.salidaLugar || e.metaLugar) h += '<p class="c-lug">' + (e.metaLugar && e.metaLugar !== e.salidaLugar ? esc(e.salidaLugar || '') + ' → ' + esc(e.metaLugar) : esc(e.salidaLugar || e.metaLugar)) + '</p>';
-    h += '<h3>Avituallamientos</h3>' + (av.length ? '<ul class="c-av">' + av.map(function (a) { return '<li><b>km ' + num(a.km, 1) + '</b><span>' + esc(a.que || 'Avituallamiento') + (a.nota ? '<small>' + esc(a.nota) + '</small>' : '') + '</span></li>'; }).join('') + '</ul>' : '<p class="muted small">Kilómetros sin publicar.</p>');
+    h += '<h3>Avituallamientos' + (av.some(function (a) { return a.tec; }) ? ' y zonas técnicas' : '') + '</h3>' + (av.length ? '<ul class="c-av">' + av.map(function (a) { return '<li' + (a.tec ? ' class="tec"' : '') + '><b>km ' + num(a.km, 1) + '</b><span>' + esc(a.que || 'Avituallamiento') + (a.nota ? '<small>' + esc(a.nota) + '</small>' : '') + '</span></li>'; }).join('') + '</ul>' : '<p class="muted small">Kilómetros sin publicar.</p>');
+    if (tr.length) h += '<details class="c-mas"' + (tr.length < 5 ? ' open' : '') + '><summary>Tramos técnicos y sendas (' + tr.length + ')</summary><ul class="c-av c-tr">' + tr.map(function (t) { return '<li><b>km ' + num(t[0], 1) + (t[1] ? '–' + num(t[1], 1) : '') + '</b><span>' + esc(t[2] || 'Tramo marcado en el perfil oficial') + '<small>' + (t[1] ? num(t[1] - t[0], 1) + ' km' : 'Empieza aquí; el final no está publicado') + '</small></span></li>'; }).join('') + '</ul></details>';
     if ((e.puertos || []).length) h += '<details class="c-mas"><summary>Puertos y puntos clave</summary><ul class="c-av">' + e.puertos.map(function (p) { return '<li><b>' + (p.km != null ? 'km ' + num(p.km, 1) : '') + '</b><span>' + esc(p.nombre || 'Alto') + (p.alt || p.nota ? '<small>' + esc([p.alt ? num(p.alt) + ' m de altitud' : '', p.nota].filter(Boolean).join(' · ')) + '</small>' : '') + '</span></li>'; }).join('') + '</ul></details>';
     if (e.corte) h += '<p class="c-lug"><b>Corte:</b> ' + esc(e.corte) + '</p>';
     if (e.trackUrl || e.fuente) h += '<p class="c-ofi">' + link(e.trackUrl || e.fuente, /\.(jpe?g|png)(\?|$)/i.test(e.trackUrl || '') ? 'Ver el perfil oficial' : 'Ver el recorrido oficial') + '</p>';
     return h + '</div>';
   }
-  /* Sin track público: la etapa como una línea con sus avituallamientos a escala */
-  function tira(e, av) {
-    var W = 308, x = function (k) { return (16 + Math.min(1, k / e.km) * W).toFixed(1); };
-    return '<div class="c-perfil"><svg viewBox="0 0 340 48" role="img" aria-label="Avituallamientos en los ' + num(e.km, 1) + ' kilómetros"><path class="ct" d="M16 18H324"/><circle cx="16" cy="18" r="4" class="cp"/><circle cx="324" cy="18" r="4" class="cp"/>' + av.map(function (a) { return '<circle cx="' + x(a.km) + '" cy="18" r="6" class="cc"/>'; }).join('') + '<g class="ce"><text x="12" y="42">Salida</text><text x="328" y="42" text-anchor="end">' + num(e.km, 1) + ' km</text></g></svg><p class="c-ley"><i></i>Avituallamiento</p></div>';
+  /* Avituallamientos con km: los del recorrido dibujado si es de otra edición; si no, los de la etapa */
+  function avits(e) { return ((e.perfilInfo || {}).avit || e.avit || []).filter(function (a) { return a.km != null; }); }
+  /* Marcas a escala: círculo = avituallamiento, cuadrado con llave = zona técnica. Las que se pisan bajan a otra altura */
+  function marcas(av, x, y0, pie) {
+    var last = [-99, -99, -99], n = 0;
+    var s = av.map(function (a) {
+      var X = Math.max(8, Math.min(332, x(a.km))), f = 0; while (f < 2 && X - last[f] < 17) f++; last[f] = X; n = Math.max(n, f); var Y = y0 + f * 17;
+      return (pie ? '<path d="M' + X.toFixed(1) + ' ' + Y + 'V' + pie + '" class="ca"/>' : '') + '<g transform="translate(' + X.toFixed(1) + ' ' + Y + ')">' + (a.tec ? LLAVE : '<circle r="5" class="cc"/>') + '</g>';
+    }).join('');
+    return { s: s, filas: n };
   }
-  /* Perfil dibujado con los puntos del track: área, avituallamientos y lectura al pasar el dedo */
+  var LLAVE = '<rect x="-7.5" y="-7.5" width="15" height="15" rx="4" class="cz"/><path class="ck" d="M4.4-3.2 2.3-1.1 1.1-2.3 3.2-4.4A3.2 3.2 0 0 0-.9-.4L-4.4 3.1A.9.9 0 0 0-3.1 4.4L.4 .9A3.2 3.2 0 0 0 4.4-3.2Z"/>';
+  function leyenda(av, tr) {
+    var o = (av.some(function (a) { return !a.tec; }) ? '<span><i></i>Avituallamiento</span>' : '') + (av.some(function (a) { return a.tec; }) ? '<span><svg viewBox="-8 -8 16 16" aria-hidden="true">' + LLAVE + '</svg>Zona técnica</span>' : '') + (tr.length ? '<span><i class="t"></i>Tramo técnico o senda</span>' : '');
+    return o ? '<p class="c-ley">' + o + '</p>' : '';
+  }
+  /* Sin perfil: la etapa como una línea con sus avituallamientos a escala */
+  function tira(km, av) {
+    var m = marcas(av, function (k) { return 16 + Math.min(1, k / km) * 308; }, 12, 0), Y = 12;
+    return '<div class="c-perfil"><svg viewBox="0 0 340 ' + (42 + m.filas * 17) + '" role="img" aria-label="Avituallamientos en los ' + num(km, 1) + ' kilómetros"><path class="ct" d="M16 ' + Y + 'H324"/><circle cx="16" cy="' + Y + '" r="4" class="cp"/><circle cx="324" cy="' + Y + '" r="4" class="cp"/>' + m.s + '<g class="ce"><text x="12" y="' + (36 + m.filas * 17) + '">Salida</text><text x="328" y="' + (36 + m.filas * 17) + '" text-anchor="end">' + num(km, 1) + ' km</text></g></svg>' + leyenda(av, []) + '</div>';
+  }
+  /* Perfil dibujado con los puntos del recorrido: área, tramos técnicos, avituallamientos y lectura al pasar el dedo */
   function perfil(e, i) {
-    var P = e.perfil, W = 340, H = 132, B = 20, A = 14, km = P[P.length - 1][0], lo = 1e9, hi = -1e9; P.forEach(function (p) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); });
-    var top = Math.max(hi, lo + 200), x = function (k) { return (k / km * W).toFixed(1); }, y = function (a) { return (A + (1 - (a - lo) / (top - lo)) * (H - A - B)).toFixed(1); };
-    var ln = P.map(function (p) { return x(p[0]) + ' ' + y(p[1]); }).join('L'), paso = km > 120 ? 50 : (km > 60 ? 20 : (km > 25 ? 10 : 5)), ej = '';
+    var P = e.perfil, W = 340, B = 20, km = P[P.length - 1][0], lo = 1e9, hi = -1e9; P.forEach(function (p) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); });
+    var meta = !(e.perfilInfo || {}).avit && e.km, av = avits(e), tr = (e.perfilInfo || {}).tramos || [], nx = function (k) { return Math.min(1, k / km) * W; }, ma = function (k) { return meta && k >= meta ? W : nx(k); } /* el de meta va al final aunque el track mida otra cosa */, m = marcas(av, ma, 10, 0), A = av.length ? 26 + m.filas * 17 : 10, H = A + 118;
+    var top = Math.max(hi, lo + 200), x = function (k) { return nx(k).toFixed(1); }, y = function (a) { return (A + (1 - (a - lo) / (top - lo)) * (H - A - B)).toFixed(1); };
+    var pt = function (p) { return x(p[0]) + ' ' + y(p[1]); }, ln = P.map(pt).join('L'), paso = km > 120 ? 50 : (km > 60 ? 20 : (km > 25 ? 10 : 5)), ej = '';
     for (var k = 0; k <= km - paso * 0.4; k += paso) ej += '<text x="' + Math.max(1, x(k)) + '" y="' + (H - 5) + '"' + (k ? ' text-anchor="middle"' : '') + '>' + k + (k ? '' : ' km') + '</text>';
-    var av = (e.avit || []).filter(function (a) { return a.km != null && a.km <= km; }).map(function (a) { return '<path d="M' + x(a.km) + ' ' + A + 'V' + (H - B) + '" class="ca"/><circle cx="' + x(a.km) + '" cy="' + A + '" r="4" class="cc"/>'; }).join('');
-    return '<div class="c-perfil" data-i="' + i + '"><p class="c-lee"><b>' + num(lo) + ' m</b> mínima · <b>' + num(hi) + ' m</b> máxima</p><svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Perfil: de ' + num(lo) + ' a ' + num(hi) + ' metros en ' + num(km, 1) + ' kilómetros"><path class="cf" d="M0 ' + (H - B) + 'L' + ln + 'L' + W + ' ' + (H - B) + 'Z"/><path class="cl" d="M' + ln + '"/>' + av + '<g class="ce">' + ej + '</g><path class="cm" d="" /></svg>' + (av ? '<p class="c-ley"><i></i>Avituallamiento</p>' : '') + '</div>';
+    var tt = tr.map(function (t) {
+      var a = [t[0], alt(P, t[0])]; if (!t[1]) return '<path class="cu" d="M' + pt(a) + 'V' + (H - B) + '"/><circle class="cv" cx="' + x(a[0]) + '" cy="' + y(a[1]) + '" r="3.5"/>';
+      var L = [a].concat(P.filter(function (p) { return p[0] > t[0] && p[0] < t[1]; }), [[t[1], alt(P, t[1])]]).map(pt).join('L');
+      return '<path class="cs" d="M' + x(t[0]) + ' ' + (H - B) + 'L' + L + 'V' + (H - B) + 'Z"/><path class="cw" d="M' + L + '"/>';
+    }).join('');
+    m = marcas(av, ma, 10, H - B);
+    return '<div class="c-perfil" data-i="' + i + '"><p class="c-lee"><b>' + num(lo) + ' m</b> mínima · <b>' + num(hi) + ' m</b> máxima</p><svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Perfil: de ' + num(lo) + ' a ' + num(hi) + ' metros en ' + num(km, 1) + ' kilómetros"><path class="cf" d="M0 ' + (H - B) + 'L' + ln + 'L' + W + ' ' + (H - B) + 'Z"/><path class="cl" d="M' + ln + '"/>' + tt + m.s + '<g class="ce">' + ej + '</g><path class="cm" d="" data-a="' + (A - 4) + '" data-b="' + (H - B) + '"/></svg>' + leyenda(av, tr) + '</div>';
   }
+  function alt(P, k) { var j = 0; while (j < P.length - 2 && P[j + 1][0] < k) j++; var a = P[j], b = P[j + 1], f = Math.max(0, Math.min(1, (k - a[0]) / (b[0] - a[0] || 1))); return a[1] + (b[1] - a[1]) * f; }
   function toca(box) {
-    var P = cur.etapas[Number(box.dataset.i)].perfil, km = P[P.length - 1][0], s = box.querySelector('svg'), t = box.querySelector('.c-lee'), m = box.querySelector('.cm'), ini = t.innerHTML;
-    function mv(e) { var r = s.getBoundingClientRect(), k = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * km, j = 0; while (j < P.length - 1 && P[j + 1][0] <= k) j++; m.setAttribute('d', 'M' + (k / km * 340).toFixed(1) + ' 8V112'); t.innerHTML = 'km <b>' + num(k, 1) + '</b> · altitud <b>' + num(P[j][1]) + ' m</b>'; }
+    var E = cur.etapas[Number(box.dataset.i)], P = E.perfil, T = (E.perfilInfo || {}).tramos || [], km = P[P.length - 1][0], s = box.querySelector('svg'), t = box.querySelector('.c-lee'), m = box.querySelector('.cm'), ini = t.innerHTML;
+    function mv(e) { var r = s.getBoundingClientRect(), k = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * km, en = T.some(function (z) { return z[1] && k >= z[0] && k <= z[1]; }); m.setAttribute('d', 'M' + (k / km * 340).toFixed(1) + ' ' + m.dataset.a + 'V' + m.dataset.b); t.innerHTML = 'km <b>' + num(k, 1) + '</b> · altitud <b>' + num(Math.round(alt(P, k))) + ' m</b>' + (en ? ' · tramo técnico' : ''); }
     s.addEventListener('pointerdown', mv); s.addEventListener('pointermove', mv);
     s.addEventListener('pointerleave', function () { m.setAttribute('d', ''); t.innerHTML = ini; });
   }

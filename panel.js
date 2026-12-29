@@ -56,7 +56,7 @@
     $('carBody').innerHTML = '<p class="empty">Cargando las carreras…</p>';
     carP = carP || new Promise(function (ok, mal) {
       var l = document.createElement('link'), s = document.createElement('script'), n = 2, ya = function () { if (!--n) ok(); };
-      l.rel = 'stylesheet'; l.href = 'carreras.css?v=58'; s.src = 'carreras.js?v=58'; l.onload = s.onload = ya; l.onerror = s.onerror = mal;
+      l.rel = 'stylesheet'; l.href = 'carreras.css?v=59'; s.src = 'carreras.js?v=59'; l.onload = s.onload = ya; l.onerror = s.onerror = mal;
       document.head.insertBefore(l, document.querySelector('link[href^="panel.css"]')); document.head.appendChild(s); // antes de panel.css, para que mande el panel
     });
     carP.then(function () {
