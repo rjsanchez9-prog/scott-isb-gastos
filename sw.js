@@ -1,7 +1,7 @@
 /* Service worker: deja la app disponible sin cobertura (carga la web desde el móvil y se actualiza en segundo plano). */
-var CACHE = 'gx-v44';
+var CACHE = 'gx-v45';
 // Al publicar: subir CACHE y poner aquí el mismo ?v= que llevan los enlaces de index.html.
-var ASSETS = ['./', 'index.html', 'styles.css?v=57', 'app.js?v=57', 'scan.js', 'config.js', 'carreras.js?v=57', 'carreras.css?v=57', 'manifest.webmanifest',
+var ASSETS = ['./', 'index.html', 'styles.css?v=58', 'app.js?v=58', 'scan.js', 'config.js', 'carreras.js?v=58', 'carreras.css?v=58', 'manifest.webmanifest',
   'assets/logo-blanco.svg', 'assets/icon-180.png', 'assets/icon-192.png', 'assets/icon-512.png'];
 
 self.addEventListener('install', function (e) {

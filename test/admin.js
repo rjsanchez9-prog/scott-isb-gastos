@@ -72,7 +72,7 @@
   /* v53: las lecturas de esta lista que se piden a la vez viajan en una sola petición (cada una tarda más de 2 s en ir y volver, traiga lo que traiga).
      Dos lecturas iguales a la vez son una sola. Si mientras una lectura viaja se guarda algo, se vuelve a pedir: así nunca se enseña lo de antes del cambio. */
   var LEE = { adminInboxList: 1, adminHistory: 1, adminDocs: 1, adminInvoiceList: 1, adminClientList: 1, adminInvoiceConfig: 1, adminTeam: 1 }, cola = [], vuelo = {}, cambios = 0, sinLote = false;
-  var NO_CAMBIA = /^(adminReport|adminBatch|adminThumb|adminTeam|adminDocFile|adminDocPack|adminInvoicePdf|adminInvoicePreview|adminInvoiceChainCheck|adminHistory|adminInvoiceConfig|adminInboxList)$/;
+  var NO_CAMBIA = /^(adminReport|adminBatch|adminThumb|adminTeam|adminDocFile|adminDocPack|adminInvoicePdf|adminInvoicePreview|adminInvoiceChainCheck|adminHistory|adminInvoiceConfig|adminInboxList|adminRaces)$/;
   function cambio() { cambios++; vuelo = {}; }
   function api(body) {
     var a = body.action;
@@ -276,7 +276,7 @@
     /* En pantalla ancha la liquidación vive en la columna derecha de Revisar. */
     if (t === 'liq' && state.wide) { selectTab('rev'); var rr = $('revRight'); if (rr) rr.scrollIntoView({ block: 'start' }); return; }
     flushDeferred(true);
-    state.tab = t; ['pan', 'rev', 'bj', 'liq', 'his', 'imp', 'mas', 'doc', 'fac'].forEach(function (x) { var el = $('tab-' + x); if (el) el.hidden = x !== t; }); /* tab-fac solo existe en panel.html */
+    state.tab = t; ['pan', 'rev', 'bj', 'liq', 'his', 'imp', 'mas', 'doc', 'fac', 'car'].forEach(function (x) { var el = $('tab-' + x); if (el) el.hidden = x !== t; }); /* tab-fac y tab-car solo existen en panel.html */
     Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) { b.classList.toggle('active', b.dataset.tab === t); });
     var at = document.querySelector('.tab.active'); if (at && at.scrollIntoView) try { at.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
     window.scrollTo(0, 0); touch();
@@ -974,6 +974,7 @@
     $('nBj').textContent = n ? '(' + n + ')' : '';
     if (!v40() && state.tab === 'bj') selectTab('rev');
     var bf = document.querySelector('.tab[data-tab="fac"]'); if (bf) { bf.hidden = !v48(); if (bf.hidden && state.tab === 'fac') selectTab('pan'); }
+    var bc = document.querySelector('.tab[data-tab="car"]'); if (bc) { bc.hidden = !(state.rep && Number(state.rep.version) >= 58); if (bc.hidden && state.tab === 'car') selectTab('pan'); }
   }
   function loadBj(quiet) {
     if (!v40()) return Promise.resolve();
@@ -2687,7 +2688,7 @@
 
   /* ---------- demostración (?mock=1): su código y sus datos están en admin-demo.js y solo se descargan entonces ---------- */
   var demo = MOCK ? new Promise(function (ok, mal) {
-    var s = document.createElement('script'); s.src = 'admin-demo.js?v=57'; s.onload = function () { ok(window.DEMO_ADMIN({ $: $, QUARTERS: QUARTERS, dmy: dmy, esc: esc, files: files, fmt: fmt, ibanFmt: ibanFmt, ibanOk: ibanOk, isoAdd: isoAdd, isoOf: isoOf, mailOk: mailOk, mailsOk: mailsOk, nifOk: nifOk, normKey: normKey, r2: r2, review: review, saved: saved, state: state, today: today, v38: v38, v48: v48 })); }; s.onerror = function () { mal(new Error('No se pudo abrir la demostración')); }; document.head.appendChild(s);
+    var s = document.createElement('script'); s.src = 'admin-demo.js?v=58'; s.onload = function () { ok(window.DEMO_ADMIN({ $: $, QUARTERS: QUARTERS, dmy: dmy, esc: esc, files: files, fmt: fmt, ibanFmt: ibanFmt, ibanOk: ibanOk, isoAdd: isoAdd, isoOf: isoOf, mailOk: mailOk, mailsOk: mailsOk, nifOk: nifOk, normKey: normKey, r2: r2, review: review, saved: saved, state: state, today: today, v38: v38, v48: v48 })); }; s.onerror = function () { mal(new Error('No se pudo abrir la demostración')); }; document.head.appendChild(s);
   }) : null;
 
   /* ---------- arranque ---------- */
@@ -2747,5 +2748,5 @@
   var saved = '', savedLocal = false; try { saved = sessionStorage.getItem('ga.s') || ''; if (!saved) { saved = localStorage.getItem('ga.s') || ''; savedLocal = !!saved; } state.sinfo = JSON.parse(sessionStorage.getItem('ga.si') || localStorage.getItem('ga.si') || 'null'); } catch (e) {}
   if (MOCK) { state.sinfo = { email: 'demo@ejemplo.es', via: 'codigo', expires: '' }; login('demo', false, true); } else if (saved) { var rep0 = savedRep(savedLocal); if (rep0) openSaved(saved, rep0); else login(saved, savedLocal, true); } else dropRep();
   /* v47: el panel nuevo (panel.html) reutiliza este archivo y necesita leer el estado y algunas funciones. */
-  window.ADMIN = { nuevaFactura: nuevaFactura, nuevaFacturaEmitida: nuevaFacturaEmitida, v48: v48, state: state, selectTab: selectTab, reload: reload, refreshBg: refreshBg, budgetDev: budgetDev, readyOf: readyOf, docPending: docPending, loadDoc: loadDoc, curQuarter: curQuarter, fmt: fmt, esc: esc, plural: plural, daysText: daysText, normKey: normKey, r2: r2, logout: logout };
+  window.ADMIN = { nuevaFactura: nuevaFactura, nuevaFacturaEmitida: nuevaFacturaEmitida, v48: v48, state: state, selectTab: selectTab, reload: reload, refreshBg: refreshBg, budgetDev: budgetDev, readyOf: readyOf, docPending: docPending, loadDoc: loadDoc, curQuarter: curQuarter, fmt: fmt, esc: esc, plural: plural, daysText: daysText, normKey: normKey, r2: r2, logout: logout, api: api, dmy: dmy, toast: toast, today: today };
 })();

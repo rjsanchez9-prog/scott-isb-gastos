@@ -102,9 +102,9 @@ window.CARRERAS = function (K) {
     var ok = c.res.filter(function (r) { return !r.no; }), no = c.res.filter(function (r) { return r.no; }), mx = Math.max.apply(0, ok.map(function (r) { return r.x; }).concat([1]));
     var fila = function (r) { return '<li' + (r.no ? ' class="no"' : '') + '><span class="c-pt"><b>' + esc(String(r.c).replace(/\s*-\s*XCMS?$/, '')) + '</b><em>' + num(r.x, 1) + '</em></span><small>' + esc([K.dmy(r.f), r.p ? r.p + '.º' : '', r.e, CL[r.cl] || r.cl].filter(Boolean).join(' · ')) + '</small>' + (r.no ? '' : '<i style="width:' + Math.max(2, r.x / mx * 100).toFixed(1) + '%"></i>') + '</li>'; };
     $('carBody').innerHTML = '<div class="hero"><button type="button" class="c-volver" id="cBack">Ranking del equipo</button><h1>' + esc(c.n) + '</h1><p class="hn">' + (c.p ? c.p + '<small> de ' + num(d.total) + '</small>' : 'Sin puesto') + '</p><div class="hglass c3"><span>Puntos<b>' + num(c.x, 1) + '</b></span><span>Esta semana<b>' + semana(mov(c)) + '</b></span><span>Mejor puesto<b>' + (mejor(c) || '–') + '</b></span></div></div>'
-      + '<div class="card"><h2 class="c-h2">Puesto semana a semana</h2>' + curva(c, 1) + '</div><div class="card"><h2 class="c-h2">Puntos acumulados</h2>' + curva(c, 2) + '</div>'
+      + '<div class="c-duo"><div class="card"><h2 class="c-h2">Puesto semana a semana</h2>' + curva(c, 1) + '</div><div class="card"><h2 class="c-h2">Puntos acumulados</h2>' + curva(c, 2) + '</div>'
       + '<div class="card"><h2 class="c-h2">De dónde salen los puntos</h2>' + (ok.length ? '<ul class="c-pts2">' + ok.slice().sort(function (a, b) { return b.x - a.x; }).map(fila).join('') + '</ul>' : '<p class="muted">No tiene puntos ahora mismo.</p>')
-      + (no.length ? '<details class="c-mas"><summary>' + (no.length === 1 ? '1 resultado que no cuenta' : no.length + ' resultados que no cuentan') + '</summary><p class="muted small">La UCI solo suma los mejores resultados.</p><ul class="c-pts2">' + no.map(fila).join('') + '</ul></details>' : '') + '</div>'
+      + (no.length ? '<details class="c-mas"><summary>' + (no.length === 1 ? '1 resultado que no cuenta' : no.length + ' resultados que no cuentan') + '</summary><p class="muted small">La UCI solo suma los mejores resultados.</p><ul class="c-pts2">' + no.map(fila).join('') + '</ul></details>' : '') + '</div></div>'
       + '<p class="muted small center">Ranking UCI Marathon élite masculino del ' + K.dmy(d.fecha) + '.</p>';
     $('cBack').onclick = function () { who = null; pintaR(); window.scrollTo(0, 0); };
     Array.prototype.forEach.call($('carBody').querySelectorAll('.c-curva'), function (b) { tocaC(b, c); });
@@ -141,7 +141,7 @@ window.CARRERAS = function (K) {
     cuerpo();
   }
   function cuerpo() {
-    var r = cur, b = $('cTab'), h = '';
+    var r = cur, b = $('cTab'), h = ''; b.className = tab === 'inscritos' || tab === 'resultados' ? '' : 'c-duo';
     if (tab === 'etapas') {
       if (r.fechaOk === false && r.fechaNota) h += '<p class="note c-nota">' + esc(r.fechaNota) + '</p>';
       h += (r.etapas || []).map(etapa).join('') || '<div class="card empty">La organización todavía no ha publicado el recorrido.</div>';

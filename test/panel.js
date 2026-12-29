@@ -5,7 +5,7 @@
   var A = window.ADMIN; if (!A) return;
   var $ = function (id) { return document.getElementById(id); };
   var esc = A.esc, fmt = A.fmt, plural = A.plural;
-  var TABS = ['pan', 'rev', 'bj', 'liq', 'his', 'imp', 'mas', 'doc', 'fac'];
+  var TABS = ['pan', 'rev', 'bj', 'liq', 'his', 'imp', 'mas', 'doc', 'fac', 'car'];
   var docPedido = false, inicioMostrado = false;
   var MOCK = /[?&]mock=1/.test(location.search);
 
@@ -25,6 +25,7 @@
     $('tab-ini').hidden = !hoy; $('menuInicio').classList.toggle('activa', hoy); menuMovil(false);
     $('btnMenu').classList.toggle('activa', !!(b && b.classList.contains('resto')));
     if (hoy) dibujarInicio();
+    if (e.detail === 'car') abrirCarreras();
   });
   $('btnMenu').addEventListener('click', function () { menuMovil(!document.querySelector('.lateral').classList.contains('abierto')); });
   document.addEventListener('click', function (e) { if (!e.target.closest('.lateral')) menuMovil(false); });
@@ -45,6 +46,26 @@
     var obs = new MutationObserver(insignias);
     ['nRev', 'nBj', 'nDoc'].forEach(function (id) { obs.observe($(id), { childList: true, characterData: true, subtree: true }); });
   } catch (e) {}
+
+  /* ---------- v58: Carreras y ranking UCI ----------
+     El mismo archivo que usa la app de los corredores (carreras.js); aquí ve todo y pide los datos con la sesión de administración. */
+  var car = null, carP = null, carSt = { team: null }, carMem = {};
+  function abrirCarreras() {
+    if (!carSt.team) carSt.team = { name: 'Administración', rider: true, t: String(Date.now()) };
+    if (car) return car.open();
+    $('carBody').innerHTML = '<p class="empty">Cargando las carreras…</p>';
+    carP = carP || new Promise(function (ok, mal) {
+      var l = document.createElement('link'), s = document.createElement('script'), n = 2, ya = function () { if (!--n) ok(); };
+      l.rel = 'stylesheet'; l.href = 'carreras.css?v=58'; s.src = 'carreras.js?v=58'; l.onload = s.onload = ya; l.onerror = s.onerror = mal;
+      document.head.insertBefore(l, document.querySelector('link[href^="panel.css"]')); document.head.appendChild(s); // antes de panel.css, para que mande el panel
+    });
+    carP.then(function () {
+      car = car || window.CARRERAS({ $: $, esc: esc, state: carSt, show: function () {}, todayISO: A.today, dmy: A.dmy, toast: A.toast,
+        api: function (b) { var q = Object.assign({}, b); q.what = b.action; q.action = 'adminRaces'; return A.api(q); },
+        cacheGet: function (k) { return carMem[k] || null; }, cacheSet: function (k, v) { carMem[k] = v; } });
+      if (carSt.team && !$('tab-car').hidden) car.open();
+    }, function () { carP = null; $('carBody').innerHTML = '<p class="empty">No se pudo cargar. Vuelve a entrar en el apartado.</p>'; });
+  }
 
   /* ---------- cabecera ---------- */
   function cabecera() {
@@ -143,5 +164,5 @@
   /* si los datos llegaron antes de cargar este archivo (sesión recordada o demo), se dibuja ya */
   if (A.state.rep) alLlegarDatos();
   /* al salir, la próxima entrada vuelve a empezar por el Inicio */
-  document.addEventListener('admin:salida', function () { inicioMostrado = false; docPedido = false; $('tab-ini').innerHTML = ''; $('tab-pan').innerHTML = ''; }); // también al cerrarse sola por inactividad o caducidad
+  document.addEventListener('admin:salida', function () { inicioMostrado = false; docPedido = false; $('tab-ini').innerHTML = ''; $('tab-pan').innerHTML = ''; carSt.team = null; carMem = {}; if (car) car.reset(); else $('carBody').innerHTML = ''; }); // también al cerrarse sola por inactividad o caducidad
 })();
