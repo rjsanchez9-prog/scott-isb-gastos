@@ -13,12 +13,14 @@
   /* v52: «Hoy» es la única portada: arriba lo que hay que hacer (tab-ini) y debajo el detalle de cuadre y presupuesto (tab-pan, lo dibuja admin.js). */
   function mostrarInicio() { A.selectTab('pan'); }
   function irA(t) {
+    if (t === 'tar') { carIr = 'tar'; A.selectTab('car'); return; }
     var m = /^cq:(.+)$/.exec(t); if (!m) { A.selectTab(t); return; }
     mostrarInicio();
     var d = $('tab-pan').querySelector('.cqr[data-k="' + m[1] + '"]') || $('tab-pan').querySelector('.cq'); if (!d) return;
     if (d.tagName === 'DETAILS' && !d.dataset.empty) d.open = true;
     d.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function (e) { if (e.data === 'tareas' && carSt && inicioMostrado) irA('tar'); }); // al tocar un aviso
   function menuMovil(on) { document.querySelector('.lateral').classList.toggle('abierto', !!on); $('btnMenu').setAttribute('aria-expanded', on ? 'true' : 'false'); }
   document.addEventListener('admin:tab', function (e) {
     var hoy = e.detail === 'pan', b = document.querySelector('.lateral .tab[data-tab="' + e.detail + '"]');
@@ -49,21 +51,23 @@
 
   /* ---------- v58: Carreras y ranking UCI ----------
      El mismo archivo que usa la app de los corredores (carreras.js); aquí ve todo y pide los datos con la sesión de administración. */
-  var car = null, carP = null, carSt = { team: null }, carMem = {};
+  var car = null, carP = null, carSt = { team: null }, carMem = {}, carIr = '', tareas = null;
+  /* v60: en «Hoy» salen las tareas de carrera vencidas o de los próximos 7 días (hace falta el servidor v60) */
+  function pideTareas() { if (!MOCK && !(Number(A.state.rep && A.state.rep.version) >= 60)) return; A.api({ action: 'adminRaces', what: 'tasks' }).then(function (r) { if (r && r.ok) { tareas = (r.tasks || []).map(function (t) { t.rn = (r.names || {})[t.race] || ''; return t; }); if (!$('tab-ini').hidden) dibujarInicio(true); } }).catch(function () {}); }
   function abrirCarreras() {
     if (!carSt.team) carSt.team = { name: 'Administración', rider: true, t: String(Date.now()) };
-    if (car) return car.open();
+    var ir = carIr; carIr = ''; if (car) return car.open(ir);
     $('carBody').innerHTML = '<p class="empty">Cargando las carreras…</p>';
     carP = carP || new Promise(function (ok, mal) {
-      var l = document.createElement('link'), s = document.createElement('script'), n = 2, ya = function () { if (!--n) ok(); };
-      l.rel = 'stylesheet'; l.href = 'carreras.css?v=59'; s.src = 'carreras.js?v=59'; l.onload = s.onload = ya; l.onerror = s.onerror = mal;
-      document.head.insertBefore(l, document.querySelector('link[href^="panel.css"]')); document.head.appendChild(s); // antes de panel.css, para que mande el panel
+      var l = document.createElement('link'), s = document.createElement('script'), s2 = document.createElement('script'), n = 3, ya = function () { if (!--n) ok(); };
+      l.rel = 'stylesheet'; l.href = 'carreras.css?v=60'; s.src = 'carreras.js?v=60'; s2.src = 'tareas.js?v=60'; l.onload = s.onload = s2.onload = ya; l.onerror = s.onerror = s2.onerror = mal;
+      document.head.insertBefore(l, document.querySelector('link[href^="panel.css"]')); document.head.appendChild(s2); document.head.appendChild(s); // antes de panel.css, para que mande el panel
     });
     carP.then(function () {
-      car = car || window.CARRERAS({ $: $, esc: esc, state: carSt, show: function () {}, todayISO: A.today, dmy: A.dmy, toast: A.toast,
+      car = car || window.CARRERAS({ $: $, esc: esc, admin: true, state: carSt, show: function () {}, todayISO: A.today, dmy: A.dmy, toast: A.toast,
         api: function (b) { var q = Object.assign({}, b); q.what = b.action; q.action = 'adminRaces'; return A.api(q); },
         cacheGet: function (k) { return carMem[k] || null; }, cacheSet: function (k, v) { carMem[k] = v; } });
-      if (carSt.team && !$('tab-car').hidden) car.open();
+      if (carSt.team && !$('tab-car').hidden) car.open(ir);
     }, function () { carP = null; $('carBody').innerHTML = '<p class="empty">No se pudo cargar. Vuelve a entrar en el apartado.</p>'; });
   }
 
@@ -96,7 +100,8 @@
     return String(t == null ? '' : t).replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3/$2/$1').replace(/(\d{4})-(\d{2})(?![\d\/])/g, function (m, y, mo) { return MES[Number(mo) - 1] + ' de ' + y; });
   }
 
-  function dibujarInicio() {
+  function dibujarInicio(sinPedir) {
+    if (!sinPedir) pideTareas();
     var r = A.state.rep, box = $('tab-ini'); if (!r || !box) return;
     var rev = (r.porRevisar || []), revTot = rev.reduce(function (a, x) { return a + (Number(x.amount) || 0); }, 0);
     var inc = 0, pend = 0, listos = [], pendTot = 0;
@@ -133,6 +138,9 @@
     listos.forEach(function (l) { P.push({ o: 3, h: fila('ok', 'euro', l.n + ': ' + fmt(l.v) + ' € listos para liquidar', 'Gastos ya revisados. Liquidar solo anota el pago; el dinero se mueve desde el banco.', '', [{ ir: 'liq', texto: 'Liquidar' }]) }); });
     dl.forEach(function (d) { var n = Number(d.days); if (isNaN(n) || n > 20) return; P.push({ o: n < 0 ? 0 : (n <= 7 ? 1 : 3), h: fila(n < 0 ? 'error' : (n <= 7 ? 'aviso' : 'azul'), 'calendario', d.title, d.note || '', bonito(d.date) + ' · ' + A.daysText(n), [{ ir: 'imp', texto: 'Impuestos' }]) }); });
     avisos.filter(function (w) { return w.t && w.t !== viejos; }).slice(0, 5).forEach(function (w) { var ir = /sin revisar/i.test(w.t) ? 'rev' : (/\bIVA\b|IRPF|trimestre|modelo \d/i.test(w.t) ? 'imp' : 'mas'); P.push({ o: 1, h: fila('aviso', 'aviso', w.t, w.s, '', [{ ir: ir, texto: 'Ver' }]) }); });
+    var hoyT = A.today(), quedan = function (f) { return Math.round((new Date(f + 'T12:00:00') - new Date(hoyT + 'T12:00:00')) / 86400000); };
+    var tq = (tareas || []).filter(function (t) { return !t.done && t.due && quedan(t.due) <= 7; }).sort(function (a, b) { return a.due < b.due ? -1 : 1; });
+    if (tq.length) { var tv = tq.filter(function (t) { return t.due < hoyT; }).length; P.push({ o: tv ? 0 : 1, h: fila(tv ? 'error' : 'aviso', 'carreras', plural(tq.length, 'tarea del equipo', 'tareas del equipo') + (tv ? ', ' + plural(tv, 'vencida', 'vencidas') : ' para estos 7 días'), tq.slice(0, 3).map(function (t) { return t.t + (t.rn ? ', ' + t.rn : '') + ' (' + (t.who.join(', ') || 'sin asignar') + ')'; }).join(' · ') + (tq.length > 3 ? ' y ' + (tq.length - 3) + ' más' : ''), '', [{ ir: 'tar', texto: 'Ver' }]) }); }
     if (hayCtl && !bien) P.push({ o: 0, h: fila('error', 'aviso', 'La copia o el control de anoche no han salido bien', String(c.detail || c.backup || ''), '', [{ ir: 'mas', texto: 'Ver' }]) });
     P.sort(function (a, b) { return a.o - b.o; });
     $('insTotal').textContent = P.length ? String(P.length) : ''; $('insCampana').textContent = P.length ? String(P.length) : '';
@@ -158,11 +166,11 @@
   function alLlegarDatos() {
     cabecera(); insignias();
     /* v48: #facturar en la dirección abre directamente ese apartado (enlace directo y pruebas) */
-    if (!inicioMostrado) { inicioMostrado = true; if (/^#facturar$/.test(location.hash) && A.v48()) irA('fac'); else if (A.state.tab === 'pan') mostrarInicio(); } else if (!$('tab-ini').hidden) dibujarInicio();
+    if (!inicioMostrado) { inicioMostrado = true; if (/[?&]tareas/.test(location.search)) { try { history.replaceState(null, '', location.pathname); } catch (e) {} irA('tar'); } else if (/^#facturar$/.test(location.hash) && A.v48()) irA('fac'); else if (A.state.tab === 'pan') mostrarInicio(); } else if (!$('tab-ini').hidden) dibujarInicio();
   }
   document.addEventListener('admin:data', alLlegarDatos);
   /* si los datos llegaron antes de cargar este archivo (sesión recordada o demo), se dibuja ya */
   if (A.state.rep) alLlegarDatos();
   /* al salir, la próxima entrada vuelve a empezar por el Inicio */
-  document.addEventListener('admin:salida', function () { inicioMostrado = false; docPedido = false; $('tab-ini').innerHTML = ''; $('tab-pan').innerHTML = ''; carSt.team = null; carMem = {}; if (car) car.reset(); else $('carBody').innerHTML = ''; }); // también al cerrarse sola por inactividad o caducidad
+  document.addEventListener('admin:salida', function () { inicioMostrado = false; docPedido = false; $('tab-ini').innerHTML = ''; $('tab-pan').innerHTML = ''; carSt.team = null; carMem = {}; tareas = null; if (car) car.reset(); else $('carBody').innerHTML = ''; }); // también al cerrarse sola por inactividad o caducidad
 })();

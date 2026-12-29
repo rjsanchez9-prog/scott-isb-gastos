@@ -89,6 +89,10 @@ window.DEMO_ADMIN = function (K) {
         { key: 'sinIva', label: 'Gastos sin tipo de IVA', n: 0, blocks: false }, { key: 'sinNif', label: 'Facturas completas sin NIF', n: 0, blocks: true },
         { key: 'noTermina', label: 'El trimestre aún no ha terminado', n: 1, blocks: false }];
     }
+    if (b.action === 'adminRaces' && /^task/.test(b.what)) { // v60: tareas de carrera simuladas
+      var carga = window.TAREAS_DEMO ? Promise.resolve() : new Promise(function (si) { var s = document.createElement('script'); s.src = 'demo-tareas.js'; s.onload = s.onerror = si; document.head.appendChild(s); });
+      return carga.then(function () { return !window.TAREAS_DEMO ? { ok: false } : window.TAREAS_DEMO(Object.assign({}, b, { action: b.what }), { name: 'Administración', can: true }); });
+    }
     if (b.action === 'adminRaces') { // v58: en local, los datos de verdad; publicada, uno inventado
       var toma = function (f, alt) { return fetch(f).then(function (r) { if (!r.ok) throw 0; return r.json(); }).catch(alt); };
       if (b.what === 'raceRanking') return toma('demo-ranking.json', function () { return { fecha: '2026-12-29', total: 900, r: ['A', 'B', 'C'].map(function (n, k) { var h = []; for (var i = 0; i < 40; i++) h.push([new Date(Date.UTC(2026, 2, 31 + i * 7)).toISOString().slice(0, 10), Math.round(140 + k * 90 - i * 2 + 14 * Math.sin(i / 3 + k)), 60 + i * 5]); return { app: 'Corredor ' + n, n: 'Corredor ' + n + ' de Ejemplo', p: h[39][1], x: 255, h: h, res: [{ f: '2026-10-04', c: 'Maratón inventado', e: '', cl: 'Class 1', p: 2, x: 155, no: 0 }, { f: '2026-06-14', c: 'Otra carrera de ejemplo', e: '', cl: 'Class 1', p: 6, x: 100, no: 0 }] }; }) }; }).then(function (d) { return ok({ v: 'r1', data: d }); });
@@ -225,7 +229,7 @@ window.DEMO_ADMIN = function (K) {
       var pres = { ok: true, items: bud.map(function (b) { return { partida: b[0], previsto: b[1], real: be[b[0]] ? be[b[0]].total : 0, dates: '', closing: '' }; }), totalPrevisto: bud.reduce(function (a, b) { return a + b[1]; }, 0) };
       /* demo: window.__mockOld = true simula el servidor antiguo (sin version ni novedades v38); window.__mockSync = true, volcado pendiente. El refresco con fresh:true tarda 600 ms, como una red real. */
       var old = !!window.__mockOld || /[?&]old=1/.test(location.search), syncP = !!window.__mockSync || /[?&]sync=1/.test(location.search); /* también ?mock=1&old=1 y ?mock=1&sync=1 */
-      var rep38 = old ? {} : { version: 58, facturacion: mockFacSummary(), cuadre: { ok: true, lastDate: '2026-12-10', items: [
+      var rep38 = old ? {} : { version: 60, facturacion: mockFacSummary(), cuadre: { ok: true, lastDate: '2026-12-10', items: [
         { k: 'extracto', title: 'Extracto del banco', st: 'ok', sub: 'último movimiento hace 5 días (2026-12-10) · saldo 12345 €', n: 0, list: [] },
         { k: 'banco', title: 'Movimientos del banco sin cruzar', st: 'warn', n: 2, sub: '2 por confirmar · entradas 99 € · salidas 15,06 €', list: [{ t: 'ABONO DE EJEMPLO', s: '2026-12-08', amount: 99, apunte: 501 }, { t: 'PAGO CON TARJETA DE EJEMPLO', s: '2026-12-01 · Falta la factura', amount: -15.06, apunte: 502 }] },
         { k: 'emitidas', title: 'Facturas emitidas sin cobrar', st: 'ok', n: 0, sub: 'todas cobradas', list: [] },

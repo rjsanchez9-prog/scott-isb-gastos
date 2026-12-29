@@ -249,7 +249,7 @@
 
   /* ---------- acceso ---------- */
   function startSession(pw, cfg, offline) {
-    state.password = pw; state.config = cfg; state.offline = !!offline; state.pinWarned = false; state.pwWarned = false; loadPins();
+    state.password = pw; state.config = cfg; state.offline = !!offline; state.pinWarned = false; state.pwWarned = false; loadPins(); carBadge(0); if (state.team) carTasks(); if (state.team && /[?&]tareas/.test(location.search)) { try { history.replaceState(null, '', location.pathname); } catch (e) {} setTimeout(carTar, 0); }
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {} // evita que el móvil borre la cola de pendientes
     if (state.team && state.team.role === 'corredor') { show('docsView'); openDocs(); return; } // los corredores sin gastos entran en «Documentos»; también tienen «Material»
     initForm(); show('formView'); draftRestore(); renderQueue(); flushQueue(); if (state.team) docsBadge();
@@ -1617,14 +1617,18 @@
     try { var d = JSON.parse(lsGet(cacheKey('gx.matd')) || 'null'); if (d && d.by === mat.by) { mat.lines = Array.isArray(d.lines) ? d.lines : []; mat.how = d.how || ''; mat.cid = d.cid || ''; mat.sig = d.sig || ''; } } catch (e) {}
   }
   /* v57: «Carreras» va en su propio archivo y no se descarga hasta abrir la pestaña: el arranque no carga con él */
-  var car = null, carP = null;
+  var car = null, carP = null, carIr = '';
+  function carBadge(n) { $('carBadge').textContent = n || ''; $('carBadge').hidden = !n; }
+  function carTar() { if (car) { car.open('tar'); return; } carIr = 'tar'; openCar(); } // al tocar un aviso de tarea
+  /* v60: cuántas tareas de carrera tiene pendientes la persona. Se pide sin prisa, después de abrir */
+  function carTasks() { var tk = state.team && state.team.t; setTimeout(function () { if (!state.team || state.team.t !== tk) return; api({ action: 'tasks' }).then(function (r) { if (r && r.ok && state.team && state.team.t === tk) carBadge(r.tasks.filter(function (t) { return !t.done && t.who.indexOf(r.me) >= 0 && !(t.who.length > 1 && !t.una && t.ok[r.me]); }).length); }).catch(function () {}); }, 1200); }
   function openCar() {
     if (car) return car.open();
     show('carView'); $('carBody').innerHTML = '<div class="hero"><p class="hl">Temporada 2027</p><h1>Carreras</h1></div><div class="card empty">Cargando las carreras…</div>';
     carP = carP || new Promise(function (ok, mal) {
-      var l = document.createElement('link'), s = document.createElement('script'), n = 2, ya = function () { if (!--n) ok(); }; l.rel = 'stylesheet'; l.href = 'carreras.css?v=59'; s.src = 'carreras.js?v=59'; l.onload = s.onload = ya; l.onerror = s.onerror = mal; document.head.appendChild(l); document.head.appendChild(s);
+      var l = document.createElement('link'), s = document.createElement('script'), s2 = document.createElement('script'), n = 3, ya = function () { if (!--n) ok(); }; l.rel = 'stylesheet'; l.href = 'carreras.css?v=60'; s.src = 'carreras.js?v=60'; s2.src = 'tareas.js?v=60'; l.onload = s.onload = s2.onload = ya; l.onerror = s.onerror = s2.onerror = mal; document.head.appendChild(l); document.head.appendChild(s2); document.head.appendChild(s);
     });
-    carP.then(function () { car = car || window.CARRERAS({ $: $, esc: esc, api: api, state: state, cacheGet: cacheGet, cacheSet: cacheSet, show: show, todayISO: todayISO, dmy: dmy, toast: toast }); if (state.team && !$('carView').hidden) car.open(); }, function () { carP = null; if (!$('carView').hidden) $('carBody').innerHTML = '<div class="card empty">No se pudo cargar. Revisa la cobertura y vuelve a tocar la pestaña.</div>'; });
+    carP.then(function () { car = car || window.CARRERAS({ $: $, esc: esc, api: api, state: state, cacheGet: cacheGet, cacheSet: cacheSet, show: show, todayISO: todayISO, dmy: dmy, toast: toast, aviso: carBadge }); if (state.team && !$('carView').hidden) { var v = carIr; carIr = ''; car.open(v); } }, function () { carP = null; if (!$('carView').hidden) $('carBody').innerHTML = '<div class="card empty">No se pudo cargar. Revisa la cobertura y vuelve a tocar la pestaña.</div>'; });
   }
   function openMat() {
     show('matView'); matLoad();
@@ -1793,7 +1797,7 @@
   /* ---------- eventos ---------- */
   $('loginBtn').addEventListener('click', function () { var pw = $('password').value.trim(); if (!pw) { $('loginError').textContent = 'Escribe la clave'; $('loginError').hidden = false; return; } $('loginError').hidden = true; doLogin(pw, $('remember').checked, false); });
   $('password').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('loginBtn').click(); });
-  $('logout').addEventListener('click', function () { var tk = state.team && state.team.t; if (tk) api({ action: 'teamLogout', teamSession: tk }).catch(function () {}); leave(false); $('password').value = ''; $('teamEmail').value = lsGet('gx.email') || ''; });
+  $('logout').addEventListener('click', function () { var tk = state.team && state.team.t, gp = null; try { gp = JSON.parse(lsGet('gx.push' + (CFG.env ? '.' + CFG.env : '')) || 'null'); } catch (e) {} if (gp) { try { localStorage.removeItem('gx.push' + (CFG.env ? '.' + CFG.env : '')); } catch (e) {} } if (tk) (gp ? apiRaw(Object.assign({ action: 'pushOff', id: gp.id, key: gp.key, teamSession: tk }, CFG.env ? { env: CFG.env } : {})).catch(function () {}) : Promise.resolve()).then(function () { return api({ action: 'teamLogout', teamSession: tk }); }).catch(function () {}); leave(false); $('password').value = ''; $('teamEmail').value = lsGet('gx.email') || ''; });
   $('teamLoginBtn').addEventListener('click', function () { if (state.resetting) resetSave(); else teamLogin(); });
   $('resetBtn').addEventListener('click', resetRequest);
   ['teamEmail', 'teamPin', 'resetPin2'].forEach(function (i) { $(i).addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); $('teamLoginBtn').click(); } }); });
@@ -1866,12 +1870,13 @@
       if (reg.waiting && swHad) swUpdateReady();
       reg.addEventListener('updatefound', function () { var nw = reg.installing; if (!nw) return; nw.addEventListener('statechange', function () { if (nw.state === 'installed' && swHad) swUpdateReady(); }); });
     }).catch(function () {});
+    navigator.serviceWorker.addEventListener('message', function (e) { if (e.data === 'tareas' && state.team && $('loginView').hidden) carTar(); });
     navigator.serviceWorker.addEventListener('controllerchange', function () { if (swHad) swUpdateReady(); });
   }
 
   /* ---------- demostración (?mock=1): su código y sus datos están en app-demo.js y solo se descargan entonces ---------- */
   var demo = MOCK ? new Promise(function (ok, mal) {
-    var s = document.createElement('script'); s.src = 'app-demo.js?v=59'; s.onload = function () { ok(window.DEMO_APP({ ai: ai, docTypes: docTypes, done: done, esc: esc, mine: mine, netError: netError, state: state, submit: submit, todayISO: todayISO })); }; s.onerror = function () { mal(new Error('No se pudo abrir la demostración')); }; document.head.appendChild(s);
+    var s = document.createElement('script'); s.src = 'app-demo.js?v=60'; s.onload = function () { ok(window.DEMO_APP({ ai: ai, docTypes: docTypes, done: done, esc: esc, mine: mine, netError: netError, state: state, submit: submit, todayISO: todayISO })); }; s.onerror = function () { mal(new Error('No se pudo abrir la demostración')); }; document.head.appendChild(s);
   }) : null;
 
   /* ---------- arranque ---------- */

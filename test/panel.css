@@ -257,3 +257,7 @@ main.contenido > #tab-car { max-width: 1200px; }
   #tab-car .hero { padding: 16px 16px 64px; }
   #tab-car .hero + * { margin-left: 0; margin-right: 0; }
 }
+
+/* v60 */
+#tab-car .tk-barra, #tab-car .tk-form, #tab-car .tk-av, #tab-car .tk-rap, #tab-car #tV { max-width: 720px; }
+#tab-car #cTab > .card:has(.tk-cab) { max-width: 820px; }

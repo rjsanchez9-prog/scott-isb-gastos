@@ -1,14 +1,15 @@
 /* Service worker: deja la app disponible sin cobertura (carga la web desde el móvil y se actualiza en segundo plano). */
-var CACHE = 'gx-v46';
+importScripts('avisos-sw.js?v=60'); // avisos de las tareas
+var CACHE = 'gx-v47';
 // Al publicar: subir CACHE y poner aquí el mismo ?v= que llevan los enlaces de index.html.
-var ASSETS = ['./', 'index.html', 'styles.css?v=59', 'app.js?v=59', 'scan.js', 'config.js', 'carreras.js?v=59', 'carreras.css?v=59', 'manifest.webmanifest',
+var ASSETS = ['./', 'index.html', 'styles.css?v=60', 'app.js?v=60', 'scan.js', 'config.js', 'carreras.js?v=60', 'carreras.css?v=60', 'tareas.js?v=60', 'manifest.webmanifest',
   'assets/logo-blanco.svg', 'assets/icon-180.png', 'assets/icon-192.png', 'assets/icon-512.png'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(ASSETS.map(function (u) { return new Request(u, { cache: 'reload' }); })); /* sin la copia de 10 min que guarda el navegador: si no, una versión nueva podía instalarse con archivos viejos */ }).then(function () { return self.skipWaiting(); }));
 });
 self.addEventListener('activate', function (e) {
-  e.waitUntil(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); })); }).then(function () { return self.clients.claim(); }));
+  e.waitUntil(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k !== CACHE && k !== 'avisos'; }).map(function (k) { return caches.delete(k); })); }).then(function () { return self.clients.claim(); }));
 });
 self.addEventListener('fetch', function (e) {
   var u = new URL(e.request.url);

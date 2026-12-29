@@ -1,8 +1,8 @@
-/* v59 · Carreras: calendario, etapas con su perfil, horarios, inscritos y clasificaciones. Se descarga solo al abrir la pestaña.
+/* v60 · Carreras: calendario, etapas con su perfil, horarios, inscritos y clasificaciones. Se descarga solo al abrir la pestaña.
    Los datos los da el servidor (acción «races») y se quedan en el móvil: se abre al momento y también sin cobertura. */
 window.CARRERAS = function (K) {
   'use strict';
-  var $ = K.$, esc = K.esc, D = null, cur = null, tab = 'etapas', lists = {}, seq = 0, by = '', stale = false, R = null, vista = 'cal', who = null;
+  var $ = K.$, esc = K.esc, D = null, cur = null, tab = 'etapas', lists = {}, seq = 0, by = '', stale = false, R = null, vista = 'cal', who = null, TA = null;
   var MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'], DIA = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
   function dt(iso) { var p = String(iso).split('-'); return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])); }
   function corta(iso) { var d = dt(iso); return d.getDate() + ' ' + MES[d.getMonth()]; }
@@ -18,9 +18,12 @@ window.CARRERAS = function (K) {
   function link(u, t) { return /^https:\/\//.test(u || '') ? '<a class="btn" href="' + esc(u) + '" target="_blank" rel="noopener">' + esc(t) + '</a>' : ''; }
   function pone() { by = K.state.team ? K.state.team.name : ''; }
 
-  function open() {
-    if (by !== (K.state.team && K.state.team.name)) { D = null; R = null; vista = 'cal'; who = null; cur = null; lists = {}; pone(); }
-    K.show('carView'); D = D || K.cacheGet('gx.carr'); render(); if (vista === 'rank') return; // el ranking se pide al entrar en él
+  /* v60: tareas (tareas.js). Si el servidor aún no las tiene, no aparecen */
+  if (window.TAREAS) TA = window.TAREAS(K, { races: function () { return D ? D.races : []; }, dias: dias, corta: corta, rango: rango, aviso: function (n) { if (K.aviso) K.aviso(n); [].forEach.call($('carBody').querySelectorAll('.tk-n'), function (e) { e.textContent = n; e.hidden = !n; }); } });
+  function open(v) {
+    if (by !== (K.state.team && K.state.team.name)) { D = null; R = null; vista = 'cal'; who = null; cur = null; lists = {}; if (TA) TA.reset(); pone(); }
+    if (v) { vista = v; cur = null; if (TA) TA.limpia(); }
+    K.show('carView'); D = D || K.cacheGet('gx.carr'); render(); if (TA) { var h0 = TA.hay(); TA.carga().then(function (hay) { if (!$('carView').hidden && $('carBody').isConnected && (vista === 'tar' || (hay && !h0 && vista === 'cal'))) render(true); }); } if (vista === 'rank') return; // el ranking se pide al entrar en él
     var tk = K.state.team.t, n = ++seq;
     K.api({ action: 'races', v: D ? D.v : '' }).then(function (r) {
       if (!K.state.team || K.state.team.t !== tk || n !== seq) return;
@@ -33,8 +36,8 @@ window.CARRERAS = function (K) {
       if (!D) vacio('No se pudo conectar. Revisa la cobertura y vuelve a entrar.'); else if (!stale) { stale = true; K.toast('Sin conexión: ves lo último que se cargó.'); }
     });
   }
-  function vacio(t) { if (vista === 'rank') return; $('carBody').innerHTML = selector() + '<div class="hero"><p class="hl">Temporada 2027</p><h1>Carreras</h1></div><div class="card empty">' + esc(t) + '</div>'; cambia(); }
-  function render(quiet) { if (vista === 'rank') { ranking(); if (!quiet) window.scrollTo(0, 0); return; } if (!D) return vacio('Cargando las carreras…'); if (cur) ficha(); else lista(); if (!quiet) window.scrollTo(0, 0); }
+  function vacio(t) { if (vista !== 'cal') return; $('carBody').innerHTML = selector() + '<div class="hero"><p class="hl">Temporada 2027</p><h1>Carreras</h1></div><div class="card empty">' + esc(t) + '</div>'; cambia(); }
+  function render(quiet) { if (vista === 'rank') { ranking(); if (!quiet) window.scrollTo(0, 0); return; } if (vista === 'tar') { TA.vista(selector, cambia); if (!quiet) window.scrollTo(0, 0); return; } if (!D) return vacio('Cargando las carreras…'); if (cur) ficha(); else lista(); if (!quiet) window.scrollTo(0, 0); }
 
   /* ---------- calendario ---------- */
   function lista() {
@@ -60,8 +63,8 @@ window.CARRERAS = function (K) {
   function enlaza() { Array.prototype.forEach.call($('carBody').querySelectorAll('[data-r]'), function (b) { b.onclick = function () { cur = D.races.filter(function (x) { return x.id === b.dataset.r; })[0]; var l = D.lists[cur.id] || {}; tab = l.resultados ? 'resultados' : 'etapas'; render(); }; }); }
 
   /* ---------- ranking UCI Marathon (solo corredores: lo comprueba el servidor) ---------- */
-  function selector() { return K.state.team && K.state.team.rider ? '<div class="c-sel" role="tablist"><button type="button" role="tab" aria-selected="' + (vista === 'cal') + '" data-vi="cal">Calendario</button><button type="button" role="tab" aria-selected="' + (vista === 'rank') + '" data-vi="rank">Ranking UCI</button></div>' : ''; }
-  function cambia() { Array.prototype.forEach.call($('carBody').querySelectorAll('[data-vi]'), function (b) { b.onclick = function () { if (vista === b.dataset.vi) return; vista = b.dataset.vi; who = null; render(); }; }); }
+  function selector() { var r = K.state.team && K.state.team.rider, t = TA && TA.hay(), n = t ? TA.cuenta() : 0; return r || t ? '<div class="c-sel" role="tablist"><button type="button" role="tab" aria-selected="' + (vista === 'cal') + '" data-vi="cal">Calendario</button>' + (t ? '<button type="button" role="tab" aria-selected="' + (vista === 'tar') + '" data-vi="tar">Tareas<span class="tk-n"' + (n ? '' : ' hidden') + '>' + n + '</span></button>' : '') + (r ? '<button type="button" role="tab" aria-selected="' + (vista === 'rank') + '" data-vi="rank">Ranking UCI</button>' : '') + '</div>' : ''; }
+  function cambia() { Array.prototype.forEach.call($('carBody').querySelectorAll('[data-vi]'), function (b) { b.onclick = function () { if (vista === b.dataset.vi) return; vista = b.dataset.vi; who = null; if (TA) TA.limpia(); render(); }; }); }
   var pedido = 0;
   function ranking() {
     R = R || K.cacheGet('gx.rank'); pintaR();
@@ -130,23 +133,24 @@ window.CARRERAS = function (K) {
   /* ---------- una carrera ---------- */
   function ficha() {
     var r = cur, l = D.lists[r.id] || {}, et = r.etapas || [], km = suma(r, 'km'), dn = suma(r, 'desnivel'), una = et.length === 1 && !r.opciones;
-    var T = [['etapas', r.opciones ? 'Recorridos' : (una ? 'Recorrido' : 'Etapas')], ['horarios', 'Horarios'], ['inscritos', 'Inscritos'], ['resultados', 'Clasificación'], ['info', 'Info']];
+    var T = [['etapas', r.opciones ? 'Recorridos' : (una ? 'Recorrido' : 'Etapas')], ['horarios', 'Horarios'], ['inscritos', 'Inscritos'], ['resultados', 'Clasificación'], ['info', 'Info']]; if (TA && TA.enCarrera(r)) T.splice(1, 0, ['tareas', 'Tareas']); else if (tab === 'tareas') tab = 'etapas';
     var h = '<div class="hero"><button type="button" class="c-volver" id="cBack">Todas las carreras</button><h1>' + esc(r.nombre) + '</h1><p class="hl c-sub">' + esc([rango(r), r.lugar].filter(Boolean).join(' · ')) + '</p>'
       + '<div class="hglass c3"><span>' + (r.opciones ? 'Recorridos' : 'Etapas') + '<b>' + (et.length || 'Por salir') + '</b></span><span>Distancia<b>' + (km != null ? num(km) + ' km' : (r.opciones ? 'Según recorrido' : 'Por salir')) + '</b></span><span>Desnivel<b>' + (dn != null ? num(dn) + ' m' : (r.opciones ? 'Según recorrido' : 'Por salir')) + '</b></span></div></div>'
       + '<div class="card c-tabs" role="tablist">' + T.map(function (t) { return '<button type="button" role="tab" aria-selected="' + (tab === t[0]) + '" data-t="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div><div id="cTab"></div>';
     $('carBody').innerHTML = h;
-    $('cBack').onclick = function () { cur = null; render(); };
-    Array.prototype.forEach.call($('carBody').querySelectorAll('[data-t]'), function (b) { b.onclick = function () { tab = b.dataset.t; Array.prototype.forEach.call($('carBody').querySelectorAll('[data-t]'), function (x) { x.setAttribute('aria-selected', String(x === b)); }); cuerpo(); }; });
+    $('cBack').onclick = function () { cur = null; if (TA) TA.limpia(); render(); };
+    Array.prototype.forEach.call($('carBody').querySelectorAll('[data-t]'), function (b) { b.onclick = function () { tab = b.dataset.t; if (TA) TA.limpia(); Array.prototype.forEach.call($('carBody').querySelectorAll('[data-t]'), function (x) { x.setAttribute('aria-selected', String(x === b)); }); cuerpo(); }; });
     var on = $('carBody').querySelector('[aria-selected=true]'); if (on) on.parentNode.scrollLeft = on.offsetLeft - 60;
     cuerpo();
   }
   function cuerpo() {
-    var r = cur, b = $('cTab'), h = ''; b.className = tab === 'inscritos' || tab === 'resultados' ? '' : 'c-duo';
+    var r = cur, b = $('cTab'), h = ''; b.className = tab === 'inscritos' || tab === 'resultados' || tab === 'tareas' ? '' : 'c-duo';
     if (tab === 'etapas') {
       if (r.fechaOk === false && r.fechaNota) h += '<p class="note c-nota">' + esc(r.fechaNota) + '</p>';
       h += (r.etapas || []).map(etapa).join('') || '<div class="card empty">La organización todavía no ha publicado el recorrido.</div>';
       b.innerHTML = h; Array.prototype.forEach.call(b.querySelectorAll('.c-perfil[data-i]'), toca); return;
     }
+    if (tab === 'tareas') { TA.deCarrera(b, r); return; }
     if (tab === 'horarios') { b.innerHTML = horarios(r); return; }
     if (tab === 'info') { b.innerHTML = info(r); return; }
     listado(tab);
@@ -260,5 +264,5 @@ window.CARRERAS = function (K) {
     }
     dib();
   }
-  return { open: function () { if (!$('carView').hidden) { cur = null; who = null; } open(); }, reset: function () { D = null; R = null; pedido = 0; vista = 'cal'; who = null; cur = null; lists = {}; by = ''; seq++; $('carBody').innerHTML = ''; } };
+  return { open: function (v) { if (!$('carView').hidden) { cur = null; who = null; } open(v); }, reset: function () { if (TA) TA.reset(); D = null; R = null; pedido = 0; vista = 'cal'; who = null; cur = null; lists = {}; by = ''; seq++; $('carBody').innerHTML = ''; } };
 };
