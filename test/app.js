@@ -1604,7 +1604,7 @@
 
   /* ---------- v54: pedir material (solo corredores; el catálogo lo da el servidor) ---------- */
   var mat = { info: null, scott: null, lines: [], how: '', ship: {}, cid: '', sig: '', sel: null, seq: 0, sent: null, by: '' };
-  function matReset() { mat = { info: null, scott: null, lines: [], how: '', ship: {}, cid: '', sig: '', sel: null, seq: mat.seq + 1, sent: null, by: '' }; }
+  function matReset() { mat = { info: null, scott: null, lines: [], how: '', ship: {}, cid: '', sig: '', sel: null, seq: mat.seq + 1, sent: null, by: '', step: '' }; }
   function matSave() { if (!state.team) return; lsSet(cacheKey('gx.matd'), JSON.stringify({ by: state.team.name, lines: mat.lines, how: mat.how, cid: mat.cid, sig: mat.sig })); } // los datos de envío no se guardan nunca en el móvil: se rellenan en cada pedido
   var MSHIP = [['name', 'Nombre', 40], ['last', 'Apellidos', 60], ['tel', 'Teléfono de contacto', 20, 'tel'], ['addr', 'Dirección: calle, número y piso', 120], ['cp', 'Código postal', 5, 'numeric'], ['city', 'Población', 60], ['prov', 'Provincia'], ['more', 'Indicaciones para el reparto (opcional)', 150]];
   function matHash(s) { var h = 5381; for (var i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return s.length + '.' + h.toString(36); }
@@ -1641,28 +1641,39 @@
       if ($('mRetry')) $('mRetry').onclick = function () { matPost(s.body); };
       return;
     }
-    h = '<div class="card"><h1>Pedir material</h1><p class="muted small">Añade uno a uno los artículos que necesites, de las marcas que quieras, y envíalo todo junto.</p>'
+    // Con artículos en el pedido: '' = ¿otro o terminar? · 'add' = eligiendo artículo · 'end' = entrega y envío (solo aquí se puede enviar)
+    var step = n ? mat.step : 'add';
+    if (step === 'add') h = '<div class="card"><h1>' + (n ? 'Añadir otro artículo' : 'Pedir material') + '</h1><p class="muted small">' + (n ? 'Se suma a tu pedido. Lo envías todo junto al terminar.' : 'Añade todos los artículos que necesites, de las marcas que quieras. Se envían juntos, en un solo pedido.') + '</p>'
       + '<label for="mBrand">Marca</label><select id="mBrand"><option value="">Elige la marca…</option>' + mat.info.catalog.map(function (b) { return '<option>' + esc(b.b) + '</option>'; }).join('') + '</select><div id="mItem"></div></div>';
     if (n) {
       h += '<div class="card"><div class="dhead"><b>Tu pedido</b><span>' + n + (n === 1 ? ' artículo' : ' artículos') + '</span></div><ul class="mlist">' + mat.lines.map(function (l, i) {
         return '<li><span><small class="mbr">' + esc(l.brand) + '</small><b>' + esc(l.title) + '</b>' + (l.info ? '<small>' + esc(l.info) + '</small>' : '') + (l.note ? '<small>Nota: ' + esc(l.note) + '</small>' : '') + '</span><em>' + esc(matQty(l)) + '</em><button type="button" data-del="' + i + '" aria-label="Quitar ' + esc(l.title) + '">' + icon('close', 20) + '</button></li>';
-      }).join('') + '</ul></div>'
-        + '<div class="card"><b>¿Cómo quieres recibirlo?</b><div class="dtiles mhow" role="radiogroup" aria-label="Entrega">' + [['carrera', 'En la próxima carrera', mat.info.race ? 'La siguiente del calendario: ' + mat.info.race : 'Te lo llevamos allí'], ['casa', 'Enviar a casa', 'Rellena los datos de entrega']].map(function (o) {
+      }).join('') + '</ul>'
+        + (step === '' ? '<p class="note"><b>Todavía no se ha enviado.</b> ¿Necesitas algo más?</p>' : '')
+        + (step !== 'add' ? '<button type="button" class="btn' + (step === '' ? ' primary' : '') + '" style="margin-top:16px" id="mMore">Añadir otro artículo</button>' : '')
+        + (step !== 'end' ? '<button type="button" class="btn" style="margin-top:10px" id="mEnd">Terminar y enviar todo</button>' : '') + '</div>';
+    }
+    if (n && step === 'end') {
+      h += '<div class="card" id="mEndCard"><b>¿Cómo quieres recibirlo?</b><div class="dtiles mhow" role="radiogroup" aria-label="Entrega">' + [['carrera', 'En la próxima carrera', mat.info.race ? 'La siguiente del calendario: ' + mat.info.race : 'Te lo llevamos allí'], ['casa', 'Enviar a casa', 'Rellena los datos de entrega']].map(function (o) {
           return '<button type="button" class="dtile' + (mat.how === o[0] ? ' on' : '') + '" role="radio" aria-checked="' + (mat.how === o[0]) + '" data-how="' + o[0] + '"><b>' + o[1] + '</b><small>' + esc(o[2]) + '</small></button>'; }).join('') + '</div>'
         + '<div id="mAddrBox"' + (mat.how === 'casa' ? '' : ' hidden') + '><p class="note">Rellena los datos de quien recibe este pedido. Se piden cada vez, por si la dirección cambia.</p>' + MSHIP.map(function (f) {
           var id = 'mS_' + f[0], v = mat.ship[f[0]] || '', lb = '<label for="' + id + '">' + f[1] + '</label>';
           if (f[0] === 'prov') return lb + '<select id="' + id + '" autocomplete="off"><option value="">Elige la provincia…</option>' + mat.info.prov.slice().sort(function (a, b) { return a.localeCompare(b, 'es'); }).map(function (p) { return '<option' + (p === v ? ' selected' : '') + '>' + esc(p) + '</option>'; }).join('') + '</select>';
           return lb + '<input id="' + id + '" type="text"' + (f[3] ? ' inputmode="' + f[3] + '"' : '') + ' maxlength="' + f[2] + '" autocomplete="off" value="' + esc(v) + '">'; }).join('') + '</div>'
-        + '<p id="mSendErr" class="error" role="alert" hidden></p><button type="button" class="btn primary big" id="mSend" style="margin-top:16px">Enviar solicitud</button></div>';
+        + '<p id="mSendErr" class="error" role="alert" hidden></p><button type="button" class="btn primary big" id="mSend" style="margin-top:16px">Enviar ' + (n === 1 ? 'pedido (1 artículo)' : 'todo (' + n + ' artículos)') + '</button></div>';
     }
     $('matBody').innerHTML = h; mat.sel = null;
-    $('mBrand').onchange = function () { matPick(this.value); };
+    if ($('mBrand')) $('mBrand').onchange = function () { matPick(this.value); };
     if (!n) return;
+    var go = function (st) { return function () { mat.step = st; matRender(); window.scrollTo(0, 0); }; };
+    if ($('mMore')) $('mMore').onclick = go('add');
+    if ($('mEnd')) $('mEnd').onclick = go('end');
     Array.prototype.forEach.call($('matBody').querySelectorAll('[data-del]'), function (b) { b.onclick = function () { mat.lines.splice(Number(b.dataset.del), 1); matSave(); matRender(); }; });
     Array.prototype.forEach.call($('matBody').querySelectorAll('[data-how]'), function (b) { b.onclick = function () {
       mat.how = b.dataset.how; matSave(); $('mAddrBox').hidden = mat.how !== 'casa'; $('mSendErr').hidden = true;
       Array.prototype.forEach.call($('matBody').querySelectorAll('[data-how]'), function (x) { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
     }; });
+    if (step !== 'end') return;
     MSHIP.forEach(function (f) { $('mS_' + f[0]).oninput = $('mS_' + f[0]).onchange = function () { mat.ship[f[0]] = this.value; }; });
     $('mSend').onclick = matSend;
   }
@@ -1730,7 +1741,7 @@
     if (it && it.noqty) l.qty = ''; else { l.qty = /^\d+$/.test(v('mQty')) ? Number(v('mQty')) : 0; if (l.qty < 1 || l.qty > 200) miss('Revisa la cantidad.', 'mQty'); l.note = v('mNote'); }
     if (!bad && mat.lines.length >= 30) bad = 'Has llegado a 30 artículos. Envía este pedido y haz otro.';
     $('mErr').textContent = bad; $('mErr').hidden = !bad; if (bad) return;
-    l.info = info.join(', '); mat.lines.push(l); matSave(); matRender(); window.scrollTo(0, 0); toast('Añadido: ' + l.title);
+    l.info = info.join(', '); mat.lines.push(l); mat.step = ''; matSave(); matRender(); window.scrollTo(0, 0); toast('Añadido: ' + l.title);
   }
   /** Primer dato de envío que falta o está mal: [campo, aviso] (el servidor hace la misma comprobación) */
   function matShipBad() {
@@ -1761,8 +1772,8 @@
     api(b).then(function (r) {
       busy(false); if (!state.team || state.team.t !== tk) return;
       if (!r || !r.ok) { matFail((r && r.error) || 'No se pudo enviar'); return; }
-      mat.sent = { id: r.id, n: b.lines.length, mailed: r.mailed, email: r.email, body: b }; mat.lines = []; mat.how = ''; mat.ship = {}; mat.cid = ''; mat.sig = ''; matSave(); matRender(); window.scrollTo(0, 0);
-    }).catch(function (e) { busy(false); if (state.team && state.team.t === tk) matFail(e && e.server ? e.message : 'No se pudo conectar. Tu pedido sigue aquí: vuelve a pulsar «Enviar solicitud» cuando tengas cobertura.'); });
+      mat.sent = { id: r.id, n: b.lines.length, mailed: r.mailed, email: r.email, body: b }; mat.lines = []; mat.step = ''; mat.how = ''; mat.ship = {}; mat.cid = ''; mat.sig = ''; matSave(); matRender(); window.scrollTo(0, 0);
+    }).catch(function (e) { busy(false); if (state.team && state.team.t === tk) matFail(e && e.server ? e.message : 'No se pudo conectar. Tu pedido sigue aquí: vuelve a pulsar «Enviar» cuando tengas cobertura.'); });
   }
   function matFail(m) { if ($('mSendErr')) { $('mSendErr').textContent = m; $('mSendErr').hidden = false; } else toast(m); }
 
@@ -1846,7 +1857,7 @@
 
   /* ---------- demostración (?mock=1): su código y sus datos están en app-demo.js y solo se descargan entonces ---------- */
   var demo = MOCK ? new Promise(function (ok, mal) {
-    var s = document.createElement('script'); s.src = 'app-demo.js?v=55'; s.onload = function () { ok(window.DEMO_APP({ ai: ai, docTypes: docTypes, done: done, esc: esc, mine: mine, netError: netError, state: state, submit: submit, todayISO: todayISO })); }; s.onerror = function () { mal(new Error('No se pudo abrir la demostración')); }; document.head.appendChild(s);
+    var s = document.createElement('script'); s.src = 'app-demo.js?v=56'; s.onload = function () { ok(window.DEMO_APP({ ai: ai, docTypes: docTypes, done: done, esc: esc, mine: mine, netError: netError, state: state, submit: submit, todayISO: todayISO })); }; s.onerror = function () { mal(new Error('No se pudo abrir la demostración')); }; document.head.appendChild(s);
   }) : null;
 
   /* ---------- arranque ---------- */
