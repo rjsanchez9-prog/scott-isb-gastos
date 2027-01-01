@@ -1626,7 +1626,7 @@
     if (car) return car.open();
     show('carView'); $('carBody').innerHTML = '<div class="hero"><p class="hl">Temporada 2027</p><h1>Carreras</h1></div><div class="card empty">Cargando las carreras…</div>';
     carP = carP || new Promise(function (ok, mal) {
-      var l = document.createElement('link'), s = document.createElement('script'), s2 = document.createElement('script'), n = 3, ya = function () { if (!--n) ok(); }; l.rel = 'stylesheet'; l.href = 'carreras.css?v=60'; s.src = 'carreras.js?v=60'; s2.src = 'tareas.js?v=60'; l.onload = s.onload = s2.onload = ya; l.onerror = s.onerror = s2.onerror = mal; document.head.appendChild(l); document.head.appendChild(s2); document.head.appendChild(s);
+      var l = document.createElement('link'), s = document.createElement('script'), s2 = document.createElement('script'), n = 3, ya = function () { if (!--n) ok(); }; l.rel = 'stylesheet'; l.href = 'carreras.css?v=61'; s.src = 'carreras.js?v=61'; s2.src = 'tareas.js?v=61'; l.onload = s.onload = s2.onload = ya; l.onerror = s.onerror = s2.onerror = mal; document.head.appendChild(l); document.head.appendChild(s2); document.head.appendChild(s);
     });
     carP.then(function () { car = car || window.CARRERAS({ $: $, esc: esc, api: api, state: state, cacheGet: cacheGet, cacheSet: cacheSet, show: show, todayISO: todayISO, dmy: dmy, toast: toast, aviso: carBadge }); if (state.team && !$('carView').hidden) { var v = carIr; carIr = ''; car.open(v); } }, function () { carP = null; if (!$('carView').hidden) $('carBody').innerHTML = '<div class="card empty">No se pudo cargar. Revisa la cobertura y vuelve a tocar la pestaña.</div>'; });
   }
@@ -1876,7 +1876,7 @@
 
   /* ---------- demostración (?mock=1): su código y sus datos están en app-demo.js y solo se descargan entonces ---------- */
   var demo = MOCK ? new Promise(function (ok, mal) {
-    var s = document.createElement('script'); s.src = 'app-demo.js?v=60'; s.onload = function () { ok(window.DEMO_APP({ ai: ai, docTypes: docTypes, done: done, esc: esc, mine: mine, netError: netError, state: state, submit: submit, todayISO: todayISO })); }; s.onerror = function () { mal(new Error('No se pudo abrir la demostración')); }; document.head.appendChild(s);
+    var s = document.createElement('script'); s.src = 'app-demo.js?v=61'; s.onload = function () { ok(window.DEMO_APP({ ai: ai, docTypes: docTypes, done: done, esc: esc, mine: mine, netError: netError, state: state, submit: submit, todayISO: todayISO })); }; s.onerror = function () { mal(new Error('No se pudo abrir la demostración')); }; document.head.appendChild(s);
   }) : null;
 
   /* ---------- arranque ---------- */

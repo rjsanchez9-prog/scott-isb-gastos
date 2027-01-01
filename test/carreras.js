@@ -45,8 +45,8 @@ window.CARRERAS = function (K) {
     if (!D.races.length) return vacio('Todavía no hay carreras publicadas.');
     if (p) {
       var n = dias(p.ini), km = suma(p, 'km'), dn = suma(p, 'desnivel');
-      h = '<button type="button" class="hero c-prox" data-r="' + p.id + '"><span class="hl">' + (n > 0 ? 'Próxima carrera' : 'En carrera') + '</span><span class="hn">' + (n > 0 ? n + '<small>' + (n === 1 ? ' día' : ' días') + '</small>' : 'Hoy') + '</span><b class="c-nom">' + esc(p.nombre) + '</b>'
-        + '<span class="hglass c3"><span>Fecha<b>' + rango(p) + '</b></span><span>Distancia<b>' + (km != null ? num(km) + ' km' : 'Por salir') + '</b></span><span>Desnivel<b>' + (dn != null ? num(dn) + ' m' : 'Por salir') + '</b></span></span></button>';
+      h = '<button type="button" class="hero c-prox" data-r="' + p.id + '"><span class="hl">' + (p.evento ? (n > 0 ? 'Próxima cita del equipo' : 'En marcha') : (n > 0 ? 'Próxima carrera' : 'En carrera')) + '</span><span class="hn">' + (n > 0 ? n + '<small>' + (n === 1 ? ' día' : ' días') + '</small>' : 'Hoy') + '</span><b class="c-nom">' + esc(p.nombre) + '</b>'
+        + (p.evento ? '<span class="hglass c2"><span>Fecha<b>' + rango(p) + '</b></span><span>Lugar<b>' + esc(p.lugar || 'Por decidir') + '</b></span></span></button>' : '<span class="hglass c3"><span>Fecha<b>' + rango(p) + '</b></span><span>Distancia<b>' + (km != null ? num(km) + ' km' : 'Por salir') + '</b></span><span>Desnivel<b>' + (dn != null ? num(dn) + ' m' : 'Por salir') + '</b></span></span></button>');
     } else h = '<div class="hero"><p class="hl">Temporada 2027</p><h1>Carreras</h1></div>';
     var mes = '', primera = true;
     fut.forEach(function (r) { var m = dt(r.ini).getMonth(); if (m !== mes) { h += (mes === '' ? '' : '</div>') + (primera ? '' : '<h3 class="dsec">' + ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'][m] + '</h3>') + '<div class="card c-list">'; mes = m; primera = false; } h += fila(r); });
@@ -55,12 +55,12 @@ window.CARRERAS = function (K) {
     $('carBody').innerHTML = selector() + h; cambia(); enlaza();
   }
   function fila(r) {
-    var d = dt(r.ini), km = suma(r, 'km'), l = D.lists[r.id] || {}, et = (r.etapas || []).length, inf = [r.lugar];
+    var d = dt(r.ini), km = suma(r, 'km'), l = D.lists[r.id] || {}, et = (r.etapas || []).length, inf = [r.lugar || (r.evento ? 'Lugar por decidir' : '')];
     if (r.opciones) inf.push(et + ' recorridos'); else if (et > 1) inf.push(et + ' etapas'); if (km != null) inf.push(num(km) + ' km');
-    var c = l.resultados ? 'Clasificación' : (l.inscritos ? 'Inscritos' : (r.estado === 'pendiente' ? 'Sin publicar' : ''));
+    var c = l.resultados ? 'Clasificación' : (l.inscritos ? 'Inscritos' : (r.evento ? 'Equipo' : (r.estado === 'pendiente' ? 'Sin publicar' : '')));
     return '<button type="button" class="c-row" data-r="' + r.id + '"><span class="c-dia"><b>' + d.getDate() + '</b>' + MES[d.getMonth()] + '</span><span class="dtxt"><b>' + esc(r.nombre) + '</b><small>' + esc(inf.filter(Boolean).join(' · ')) + '</small></span>' + (c ? '<span class="pill' + (c === 'Sin publicar' ? '' : ' local') + '">' + c + '</span>' : '') + '</button>';
   }
-  function enlaza() { Array.prototype.forEach.call($('carBody').querySelectorAll('[data-r]'), function (b) { b.onclick = function () { cur = D.races.filter(function (x) { return x.id === b.dataset.r; })[0]; var l = D.lists[cur.id] || {}; tab = l.resultados ? 'resultados' : 'etapas'; render(); }; }); }
+  function enlaza() { Array.prototype.forEach.call($('carBody').querySelectorAll('[data-r]'), function (b) { b.onclick = function () { cur = D.races.filter(function (x) { return x.id === b.dataset.r; })[0]; var l = D.lists[cur.id] || {}; tab = cur.evento ? 'tareas' : (l.resultados ? 'resultados' : 'etapas'); render(); }; }); }
 
   /* ---------- ranking UCI Marathon (solo corredores: lo comprueba el servidor) ---------- */
   function selector() { var r = K.state.team && K.state.team.rider, t = TA && TA.hay(), n = t ? TA.cuenta() : 0; return r || t ? '<div class="c-sel" role="tablist"><button type="button" role="tab" aria-selected="' + (vista === 'cal') + '" data-vi="cal">Calendario</button>' + (t ? '<button type="button" role="tab" aria-selected="' + (vista === 'tar') + '" data-vi="tar">Tareas<span class="tk-n"' + (n ? '' : ' hidden') + '>' + n + '</span></button>' : '') + (r ? '<button type="button" role="tab" aria-selected="' + (vista === 'rank') + '" data-vi="rank">Ranking UCI</button>' : '') + '</div>' : ''; }
@@ -134,9 +134,10 @@ window.CARRERAS = function (K) {
   function ficha() {
     var r = cur, l = D.lists[r.id] || {}, et = r.etapas || [], km = suma(r, 'km'), dn = suma(r, 'desnivel'), una = et.length === 1 && !r.opciones;
     var T = [['etapas', r.opciones ? 'Recorridos' : (una ? 'Recorrido' : 'Etapas')], ['horarios', 'Horarios'], ['inscritos', 'Inscritos'], ['resultados', 'Clasificación'], ['info', 'Info']]; if (TA && TA.enCarrera(r)) T.splice(1, 0, ['tareas', 'Tareas']); else if (tab === 'tareas') tab = 'etapas';
-    var h = '<div class="hero"><button type="button" class="c-volver" id="cBack">Todas las carreras</button><h1>' + esc(r.nombre) + '</h1><p class="hl c-sub">' + esc([rango(r), r.lugar].filter(Boolean).join(' · ')) + '</p>'
-      + '<div class="hglass c3"><span>' + (r.opciones ? 'Recorridos' : 'Etapas') + '<b>' + (et.length || 'Por salir') + '</b></span><span>Distancia<b>' + (km != null ? num(km) + ' km' : (r.opciones ? 'Según recorrido' : 'Por salir')) + '</b></span><span>Desnivel<b>' + (dn != null ? num(dn) + ' m' : (r.opciones ? 'Según recorrido' : 'Por salir')) + '</b></span></div></div>'
-      + '<div class="card c-tabs" role="tablist">' + T.map(function (t) { return '<button type="button" role="tab" aria-selected="' + (tab === t[0]) + '" data-t="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div><div id="cTab"></div>';
+    if (r.evento) { T = [['horarios', 'Programa'], ['info', 'Info']]; if (TA && TA.enCarrera(r)) T.unshift(['tareas', 'Tareas']); if (!T.some(function (t) { return t[0] === tab; })) tab = T[0][0]; }
+    var fal = r.evento ? dias(r.ini) : 0, h = '<div class="hero"><button type="button" class="c-volver" id="cBack">Todas las carreras</button><h1>' + esc(r.nombre) + '</h1><p class="hl c-sub">' + esc([rango(r), r.lugar].filter(Boolean).join(' · ')) + '</p>'
+      + (r.evento ? '<div class="hglass c2"><span>' + (fal > 0 ? 'Faltan<b>' + fal + (fal === 1 ? ' día' : ' días') : (dias(r.fin) >= 0 ? 'Estado<b>En marcha' : 'Estado<b>Terminado')) + '</b></span><span>Lugar<b>' + esc(r.lugar || 'Por decidir') + '</b></span></div></div>' : '<div class="hglass c3"><span>' + (r.opciones ? 'Recorridos' : 'Etapas') + '<b>' + (et.length || 'Por salir') + '</b></span><span>Distancia<b>' + (km != null ? num(km) + ' km' : (r.opciones ? 'Según recorrido' : 'Por salir')) + '</b></span><span>Desnivel<b>' + (dn != null ? num(dn) + ' m' : (r.opciones ? 'Según recorrido' : 'Por salir')) + '</b></span></div></div>')
+      + (r.evento ? sitio(r.sitio) : '') + '<div class="card c-tabs" role="tablist">' + T.map(function (t) { return '<button type="button" role="tab" aria-selected="' + (tab === t[0]) + '" data-t="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div><div id="cTab"></div>';
     $('carBody').innerHTML = h;
     $('cBack').onclick = function () { cur = null; if (TA) TA.limpia(); render(); };
     Array.prototype.forEach.call($('carBody').querySelectorAll('[data-t]'), function (b) { b.onclick = function () { tab = b.dataset.t; if (TA) TA.limpia(); Array.prototype.forEach.call($('carBody').querySelectorAll('[data-t]'), function (x) { x.setAttribute('aria-selected', String(x === b)); }); cuerpo(); }; });
@@ -213,10 +214,14 @@ window.CARRERAS = function (K) {
     s.addEventListener('pointerdown', mv); s.addEventListener('pointermove', mv);
     s.addEventListener('pointerleave', function () { m.setAttribute('d', ''); t.innerHTML = ini; });
   }
+  function sitio(s) { // dónde es un evento del equipo y cómo llegar
+    if (!s) return '';
+    return '<div class="card c-sitio"><h2 class="c-h2">' + esc(s.nombre) + '</h2><p class="muted">' + esc(s.dir) + (s.nota ? '<br>' + esc(s.nota) : '') + '</p><div class="c-links">' + link(s.mapa, 'Cómo llegar').replace('class="btn"', 'class="btn primary"') + (s.tel ? '<a class="btn" href="tel:+34' + esc(String(s.tel).replace(/\D/g, '')) + '">Llamar</a>' : '') + link(s.web, 'Web del hotel') + '</div></div>';
+  }
   function horarios(r) {
     var P = (r.programa || []).map(function (p) { return Object.assign({}, p); }), h = '';
     (r.etapas || []).forEach(function (e) { var ya = P.filter(function (p) { return p.fecha === e.fecha && p.hora === e.salida && /salida/i.test(p.que); })[0]; if (ya) ya.s = 1; else if (e.fecha && e.salida) P.push({ fecha: e.fecha, hora: e.salida, que: 'Salida: ' + (e.nombre || 'carrera') + (r.opciones && e.modalidad ? ' (' + e.modalidad + ')' : ''), donde: e.salidaLugar, edicion: e.edicion, s: 1 }); });
-    if (!P.length) return '<div class="card empty">Los horarios todavía no están publicados.</div>';
+    if (!P.length) return '<div class="card empty">' + (r.evento ? 'El programa todavía está por decidir.' : 'Los horarios todavía no están publicados.') + '</div>';
     P.sort(function (a, b) { var x = (a.fecha || '9') + (a.hora || '99'), y = (b.fecha || '9') + (b.hora || '99'); return x < y ? -1 : (x > y ? 1 : 0); });
     var ant = P.filter(function (p) { return p.edicion && Number(p.edicion) < 2027; }), d = null;
     if (ant.length) h += '<p class="note c-nota">' + (ant.length === P.length ? 'Horarios' : 'Los marcados son horarios') + ' de la edición de ' + esc(ant[0].edicion) + ', como referencia: los de 2027 aún no han salido.</p>';
@@ -225,9 +230,9 @@ window.CARRERAS = function (K) {
   }
   function info(r) {
     var L = r.enlaces || {}, bl = function (t, a) { return (a || []).length ? '<div class="card"><h2 class="c-h2">' + t + '</h2><ul class="c-pts">' + a.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>' : ''; };
-    return (r.resumen ? '<div class="card"><p style="margin:0">' + esc(r.resumen) + '</p></div>' : '') + bl('Para tener en cuenta', r.avisos) + bl('Todavía sin publicar', r.falta)
-      + '<div class="card c-links">' + link(r.web, 'Web de la prueba') + link(L.guia, 'Guía técnica') + link(L.reglamento, 'Reglamento') + link(L.directo, 'Seguimiento en directo') + link(L.inscritos, 'Inscritos en la web') + link(L.resultados, 'Clasificaciones en la web') + '</div>'
-      + '<p class="muted small center">Datos de la organización, revisados el ' + esc(K.dmy(r.actualizado)) + '. Ante la duda, manda su web.</p>';
+    return (r.resumen ? '<div class="card"><p style="margin:0">' + esc(r.resumen) + '</p></div>' : '') + bl('Para tener en cuenta', r.avisos) + bl(r.evento ? 'Por decidir' : 'Todavía sin publicar', r.falta)
+      + (r.evento ? '<p class="muted small center">Evento del equipo. Actualizado el ' + esc(K.dmy(r.actualizado)) + '.</p>' : '<div class="card c-links">' + link(r.web, 'Web de la prueba') + link(L.guia, 'Guía técnica') + link(L.reglamento, 'Reglamento') + link(L.directo, 'Seguimiento en directo') + link(L.inscritos, 'Inscritos en la web') + link(L.resultados, 'Clasificaciones en la web') + '</div>'
+      + '<p class="muted small center">Datos de la organización, revisados el ' + esc(K.dmy(r.actualizado)) + '. Ante la duda, manda su web.</p>');
   }
 
   /* ---------- inscritos y clasificaciones ---------- */

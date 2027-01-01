@@ -1,8 +1,8 @@
 /* Service worker: deja la app disponible sin cobertura (carga la web desde el móvil y se actualiza en segundo plano). */
-importScripts('avisos-sw.js?v=60'); // avisos de las tareas
-var CACHE = 'gx-v47';
+importScripts('avisos-sw.js?v=61'); // avisos de las tareas
+var CACHE = 'gx-v48';
 // Al publicar: subir CACHE y poner aquí el mismo ?v= que llevan los enlaces de index.html.
-var ASSETS = ['./', 'index.html', 'styles.css?v=60', 'app.js?v=60', 'scan.js', 'config.js', 'carreras.js?v=60', 'carreras.css?v=60', 'tareas.js?v=60', 'manifest.webmanifest',
+var ASSETS = ['./', 'index.html', 'styles.css?v=61', 'app.js?v=61', 'scan.js', 'config.js', 'carreras.js?v=61', 'carreras.css?v=61', 'tareas.js?v=61', 'manifest.webmanifest',
   'assets/logo-blanco.svg', 'assets/icon-180.png', 'assets/icon-192.png', 'assets/icon-512.png'];
 
 self.addEventListener('install', function (e) {

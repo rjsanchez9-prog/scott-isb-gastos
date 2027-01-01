@@ -53,3 +53,6 @@ button.hero{display:block;width:100vw;border:0;font:inherit;text-align:left;curs
 .tk-chk{display:flex;align-items:center;gap:10px;min-height:44px;margin:8px 0 0;font-weight:500;cursor:pointer}.tk-chk input{width:22px;height:22px;margin:0;flex:none;accent-color:var(--brand)}.tk-in .tk-bts .btn,.tk-rap .btn{min-height:44px;font-size:15px}
 .tk-av{display:flex;align-items:center;gap:12px}.tk-av p{flex:1;margin:0;font-size:14px;line-height:1.4;color:var(--muted)}.tk-av b{display:block;font-size:15px;color:var(--text)}.tk-av .btn{flex:0 0 auto;width:auto;margin:0;min-height:44px;font-size:15px}.tk-cv{margin:10px 0 0;font-size:15px;line-height:1.4}.tk-cv small{display:block;color:var(--muted);font-size:13px}
 .tk-barra .chips{display:contents}.tk-barra{justify-content:flex-start}.tk-form{scroll-margin-top:90px}#tK .chips{margin-top:10px}
+/* v61 · eventos del equipo (presentación): sin recorrido, con lugar y cómo llegar */
+.hero .hglass.c2{display:grid;grid-template-columns:auto 1fr;gap:8px 24px}.hglass.c2 b{font-size:16px}
+.c-sitio p{margin:0 0 12px}.c-sitio .c-links{grid-template-columns:1fr 1fr}.c-sitio .c-links a:first-child{grid-column:1/-1}
